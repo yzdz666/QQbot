@@ -16,6 +16,8 @@ if (!Auth::check()) {
     echo json_encode(['code' => 401, 'msg' => '未登录'], JSON_UNESCAPED_UNICODE);
     exit;
 }
+// 本接口全部是写操作，禁止 GET（否则 $_REQUEST 取参会绕过 CSRF）
+Auth::requirePost();
 
 $type = $_REQUEST["type"] ?? "";
 

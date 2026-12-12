@@ -53,7 +53,7 @@ $d = $raw['d'] ?? [];
 
 // ==================== 事件去重 (顶层id, 参照 index.php) ====================
 $eventId = $raw['id'] ?? ($d['id'] ?? '');
-if ($eventId && isEventProcessed($eventId)) {
+if ($eventId && isEventProcessed($eventId, $appid)) {
     fwrite(STDOUT, "[" . date('Y-m-d H:i:s') . "] 事件 {$eventType}({$eventId}) 已处理, 跳过\n");
     exit(0);
 }
@@ -608,23 +608,9 @@ if (in_array($sourceType, ['群聊', '加群', '退群', '群成员增加', '群
 }
 
 // ==================== 获取插件配置 ====================
-// 与 index.php initAppContext 一致: 默认启用所有存在的插件, 除非被显式禁用
-$pluginConfig = [];
+// 与 index.php / 后台共用同一实现：按 appid 隔离，默认启用，显式禁用除外
 $pluginDir = APP_ROOT . 'plugin/';
-$pluginFiles = is_dir($pluginDir) ? glob($pluginDir . '*.php') : [];
-$disabledPlugins = [];
-$allStatus = db()->fetchAll("SELECT plugin_name, enabled FROM plugin_status WHERE appid = ?", [$appid]);
-foreach ($allStatus as $row) {
-    if (intval($row['enabled']) === 0) {
-        $disabledPlugins[$row['plugin_name']] = true;
-    }
-}
-foreach ($pluginFiles as $file) {
-    $pluginName = basename($file, '.php');
-    if (!isset($disabledPlugins[$pluginName])) {
-        $pluginConfig[$pluginName] = true;
-    }
-}
+$pluginConfig = 获取插件启用配置($appid);
 define('plugin', $pluginConfig);
 
 // ==================== 加载 bot.php ====================
@@ -637,7 +623,7 @@ require __DIR__ . '/bot.php';
 if (is_dir($pluginDir)) {
     $all = glob($pluginDir . '*.php');
     foreach ($all as $name) {
-        $plugin_name = basename($name, '.php');
+        $plugin_name = 插件规范名(basename($name, '.php'));
         if (defined('plugin') && is_array(plugin) && isset(plugin[$plugin_name]) && plugin[$plugin_name]) {
             try {
                 require_once($name);

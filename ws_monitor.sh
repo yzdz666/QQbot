@@ -55,25 +55,67 @@ fi
 chmod 750 "$APP_DIR/data" 2>/dev/null
 chmod 750 "$APP_DIR/data/logs" 2>/dev/null
 
-# 查找 PHP 可执行文件
+# 查找 PHP 可执行文件：必须 >= 7.4，多个版本时取最高的那个。
+# 注意：宝塔同时装 5.6 和 7.4/8.x 时，/www/server/php/*/bin/php 按字典序展开是
+# 56、72、74、80…，旧逻辑会直接拿到 5.6，ws_client.php 里的 ?? 语法在 5.6 下
+# 会直接 Parse error（unexpected '?'），守护进程根本起不来。
+PHP_MIN_ID=70400
+
+php_id() {
+    "$1" -r 'echo PHP_VERSION_ID;' 2>/dev/null | tr -dc '0-9'
+}
+
 find_php() {
-    # 尝试常见路径
-    for php_path in /www/server/php/*/bin/php /usr/bin/php /usr/local/bin/php /opt/remi/php*/root/usr/bin/php; do
-        if [ -x "$php_path" ]; then
-            echo "$php_path"
-            return 0
+    local best="" best_id=0 path id
+    for path in /www/server/php/*/bin/php /usr/local/bin/php /usr/bin/php /opt/remi/php*/root/usr/bin/php; do
+        [ -x "$path" ] || continue
+        id=$(php_id "$path")
+        [ -z "$id" ] && continue
+        if [ "$id" -ge "$PHP_MIN_ID" ] && [ "$id" -gt "$best_id" ]; then
+            best="$path"
+            best_id="$id"
         fi
     done
-    # 使用 PATH 中的 php
-    which php 2>/dev/null && return 0
+    if [ -n "$best" ]; then
+        echo "$best"
+        return 0
+    fi
+    path=$(command -v php 2>/dev/null)
+    if [ -n "$path" ] && [ -x "$path" ]; then
+        id=$(php_id "$path")
+        if [ -n "$id" ] && [ "$id" -ge "$PHP_MIN_ID" ]; then
+            echo "$path"
+            return 0
+        fi
+    fi
     return 1
+}
+
+# 没找到合格 PHP 时，把实际找到的版本写进日志，方便排查
+any_php_version() {
+    local path
+    for path in /www/server/php/*/bin/php /usr/local/bin/php /usr/bin/php; do
+        [ -x "$path" ] || continue
+        echo "$path $("$path" -r 'echo PHP_VERSION;' 2>/dev/null)"
+        return 0
+    done
+    path=$(command -v php 2>/dev/null)
+    [ -n "$path" ] && echo "$path $("$path" -r 'echo PHP_VERSION;' 2>/dev/null)"
 }
 
 PHP_BIN=$(find_php)
 if [ -z "$PHP_BIN" ]; then
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] 错误: 未找到 PHP 可执行文件" >> "$MONITOR_LOG"
+    FOUND_PHP=$(any_php_version)
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] 错误: 没有找到 PHP >= 7.4 的可执行文件（查到的: ${FOUND_PHP:-无}）" >> "$MONITOR_LOG"
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] 请在宝塔「网站 → PHP 版本」确认已安装 7.4/8.x，或手动指定 PHP_BIN 路径" >> "$MONITOR_LOG"
+    printf '{"running":false,"pid":0,"message":"php_version_too_low","last_check":"%s"}\n' \
+        "$(date '+%Y-%m-%d %H:%M:%S')" > "$STATUS_FILE" 2>/dev/null
     exit 1
 fi
+
+PHP_VER=$("$PHP_BIN" -r 'echo PHP_VERSION;' 2>/dev/null)
+# nohup 缺失时直接后台执行，避免 "nohup: not found" 导致守护进程起不来
+NOHUP="$(command -v nohup 2>/dev/null)"
 
 # 写入状态文件（供网页读取）
 write_status() {
@@ -155,7 +197,7 @@ get_pid() {
 start_daemon() {
     if is_running; then
         local pid=$(get_pid)
-        echo "[$(date '+%Y-%m-%d %H:%M:%S')] 守护进程已在运行 (PID:$pid)，跳过启动" >> "$MONITOR_LOG"
+        # 不写日志：cron 可能每几秒跑一次，重复的“已在运行”会把日志刷满
         write_status true "$pid" "already_running"
         return 0
     fi
@@ -164,15 +206,23 @@ start_daemon() {
     rm -f "$PID_FILE" 2>/dev/null
     rm -f "$WORKERS_FILE" 2>/dev/null
 
-    echo "[$(date '+%Y-%m-%d %H:%M:%S')] 正在启动 WebSocket 守护进程..." >> "$MONITOR_LOG"
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] 正在启动 WebSocket 守护进程（PHP $PHP_VER: $PHP_BIN）..." >> "$MONITOR_LOG"
+
+    # 提前建好日志并交给 Web 用户：cron 以 root 运行时，>> 重定向会创建 root 属主
+    # 的日志文件，之后以 www 身份运行的子进程再往同一文件追加就会 Permission denied。
+    touch "$LOG_FILE" 2>/dev/null
+    if [ -n "$WWW_USER" ] && [ "$(id -u)" = "0" ]; then
+        chown "$WWW_USER":"$WWW_USER" "$LOG_FILE" 2>/dev/null || chown "$WWW_USER" "$LOG_FILE" 2>/dev/null
+    fi
+    chmod 660 "$LOG_FILE" 2>/dev/null
 
     # 使用与 Web/PHP 相同的用户启动，避免 root 创建 SQLite/WAL/PID 文件。
     if [ "$(id -u)" = "0" ] && [ -n "$WWW_USER" ] && command -v runuser >/dev/null 2>&1; then
-        runuser -u "$WWW_USER" -- nohup "$PHP_BIN" "$APP_DIR/ws_client.php" >> "$LOG_FILE" 2>&1 &
+        runuser -u "$WWW_USER" -- $NOHUP "$PHP_BIN" "$APP_DIR/ws_client.php" >> "$LOG_FILE" 2>&1 &
     elif [ "$(id -u)" = "0" ] && [ -n "$WWW_USER" ] && command -v su >/dev/null 2>&1; then
-        su -s /bin/bash "$WWW_USER" -c "nohup '$PHP_BIN' '$APP_DIR/ws_client.php' >> '$LOG_FILE' 2>&1 &" &
+        su -s /bin/bash "$WWW_USER" -c "$NOHUP '$PHP_BIN' '$APP_DIR/ws_client.php' >> '$LOG_FILE' 2>&1 &" &
     else
-        nohup "$PHP_BIN" "$APP_DIR/ws_client.php" >> "$LOG_FILE" 2>&1 &
+        $NOHUP "$PHP_BIN" "$APP_DIR/ws_client.php" >> "$LOG_FILE" 2>&1 &
     fi
     local shell_pid=$!
 
@@ -189,6 +239,15 @@ start_daemon() {
         write_status true "$pid" "started_by_monitor"
     else
         echo "[$(date '+%Y-%m-%d %H:%M:%S')] 启动失败，请检查日志: $LOG_FILE" >> "$MONITOR_LOG"
+        # 把守护进程日志的最后几行带进监控日志，PHP 版本过低 / 语法错误一眼可见
+        if [ -f "$LOG_FILE" ]; then
+            tail -n 5 "$LOG_FILE" 2>/dev/null | while IFS= read -r line; do
+                [ -n "$line" ] && echo "[$(date '+%Y-%m-%d %H:%M:%S')]   $line" >> "$MONITOR_LOG"
+            done
+            if tail -n 5 "$LOG_FILE" 2>/dev/null | grep -q "unexpected '\?'"; then
+                echo "[$(date '+%Y-%m-%d %H:%M:%S')] 原因: 日志里有 unexpected '?'，通常是命令行 PHP 低于 7.4（当前 $PHP_BIN $PHP_VER）" >> "$MONITOR_LOG"
+            fi
+        fi
         write_status false 0 "start_failed"
         # 清理无效 PID 文件
         rm -f "$PID_FILE" 2>/dev/null

@@ -78,7 +78,7 @@ if ($op == 0) {
     }
 
     // 事件去重
-    if (isEventProcessed($event_id)) {
+    if (isEventProcessed($event_id, appid)) {
         wlog('{"plat_error":"元数据重复上传"}', appid);
         ob_end_clean();
         die("error");
@@ -103,30 +103,8 @@ function initAppContext($bot) {
     if (!defined('secret')) define("secret", $bot['secret']);
     if (!defined('type'))   define("type",   $bot['env']);
 
-    // 获取插件启用状态（与原版一致：插件文件存在且未被显式禁用即为启用）
-    $pluginConfig = [];
-
-    // 扫描 plugin 目录中的所有 .php 文件
-    $pluginDir = APP_ROOT . "plugin/";
-    $pluginFiles = is_dir($pluginDir) ? glob($pluginDir . "*.php") : [];
-
-    // 获取该 appid 下所有被显式禁用的插件
-    $disabledPlugins = [];
-    $allStatus = db()->fetchAll("SELECT plugin_name, enabled FROM plugin_status WHERE appid = ?", [$bot['appid']]);
-    foreach ($allStatus as $row) {
-        if (intval($row['enabled']) === 0) {
-            $disabledPlugins[$row['plugin_name']] = true;
-        }
-    }
-
-    // 默认启用所有存在的插件，除非被显式禁用
-    foreach ($pluginFiles as $file) {
-        $pluginName = basename($file, ".php");
-        if (!isset($disabledPlugins[$pluginName])) {
-            $pluginConfig[$pluginName] = true;
-        }
-    }
-
+    // 获取该机器人的插件启用配置（与 WS/后台共用同一实现）
+    $pluginConfig = 获取插件启用配置($bot['appid']);
     if (!defined('plugin')) define("plugin", $pluginConfig);
 }
 
@@ -820,7 +798,7 @@ function load_plugin() {
 
     $All = glob($pluginDir . "*.php");
     foreach ($All as $name) {
-        $plugin_name = basename($name, ".php");
+        $plugin_name = 插件规范名(basename($name, ".php"));
         if (defined('plugin') && is_array(plugin) && isset(plugin[$plugin_name]) && plugin[$plugin_name]) {
             try {
                 require_once($name);

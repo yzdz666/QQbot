@@ -19,6 +19,11 @@ if (!Auth::check()) {
 
 $action = $_POST['action'] ?? $_GET['action'] ?? '';
 
+// 写操作必须 POST，避免 GET 传参绕过 CSRF
+if (in_array($action, ['save_config', 'generate', 'save'], true)) {
+    Auth::requirePost();
+}
+
 /**
  * 插件目录绝对路径
  */
@@ -360,12 +365,10 @@ PROMPT;
                 json_response(['code' => 400, 'msg' => '插件名只允许字母、数字、横杠、下划线和中文']);
             }
 
-            // 安全检查：代码中不能有危险函数
-            $dangerous = ['exec', 'shell_exec', 'system', 'passthru', 'proc_open', 'pcntl_exec'];
-            foreach ($dangerous as $func) {
-                if (preg_match('/\b' . $func . '\s*\(/i', $pluginCode)) {
-                    json_response(['code' => 400, 'msg' => '插件代码包含禁止使用的函数: ' . $func]);
-                }
+            // 安全检查：与上传/在线编辑统一使用高危代码扫描
+            $scan = 插件安全扫描($pluginCode);
+            if ($scan['status'] === 'block') {
+                json_response(['code' => 400, 'msg' => '插件代码包含高危内容: ' . ($scan['summary'] ?? '')]);
             }
 
             $pluginDir = aidev_plugin_dir();

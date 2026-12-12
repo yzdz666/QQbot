@@ -599,7 +599,8 @@ pre#wsLogBox {
 
     <div class="alert alert-info" style="margin-top:16px; display:block; max-width:100%; overflow-x:hidden; word-break:break-word; overflow-wrap:break-word;">
       运行环境：PHP <?= htmlspecialchars($sysInfo['php_version']) ?> / <?= htmlspecialchars($sysInfo['os']) ?>。
-      也可通过命令行手动运行：<code>php ws_client.php</code>
+      也可通过命令行手动运行：<code><?= htmlspecialchars(getPhpBinary()) ?> ws_client.php</code>
+      <br><span style="color:var(--text-secondary,#888);">注意用 PHP 7.4+ 的绝对路径，服务器默认的 <code>php</code> 可能是 5.6，会报 <code>unexpected '?'</code></span>
       <br>配置定时任务监控（推荐）：<code id="wsCliCronHint" style="word-break:break-all; display:inline-block; max-width:100%;">* * * * * /bin/bash ws_monitor.sh</code>
     </div>
   </div>

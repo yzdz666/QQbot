@@ -67,7 +67,7 @@ $bots = getBots();
                   <?php endif; ?>
                 </div>
                 <div>
-                  <div style="font-weight:500;"><?= $appid ?></div>
+                  <div style="font-weight:500;"><?= htmlspecialchars($appid, ENT_QUOTES, 'UTF-8') ?></div>
                   <?php if ($nickname !== '' || $robotQq !== ''): ?>
                     <div class="text-muted" style="font-size:12px;">
                       <?php if ($nickname !== ''): ?><?= htmlspecialchars($nickname) ?><?php endif; ?>
@@ -87,7 +87,7 @@ $bots = getBots();
             </td>
             <td>
               <label class="switch">
-                <input type="checkbox" <?= $enabled ? 'checked' : '' ?> onchange="toggleBot('<?= $appid ?>', 'enabled', this)">
+                <input type="checkbox" <?= $enabled ? 'checked' : '' ?> onchange="toggleBot('<?= htmlspecialchars($appid, ENT_QUOTES, 'UTF-8') ?>', 'enabled', this)">
                 <span class="slider"></span>
               </label>
               <span class="badge <?= $enabled ? 'badge-success' : 'badge-secondary' ?> js-badge-enabled" style="margin-left:6px;">
@@ -96,7 +96,7 @@ $bots = getBots();
             </td>
             <td>
               <label class="switch">
-                <input type="checkbox" <?= $wsEnabled ? 'checked' : '' ?> onchange="toggleBot('<?= $appid ?>', 'ws_enabled', this)">
+                <input type="checkbox" <?= $wsEnabled ? 'checked' : '' ?> onchange="toggleBot('<?= htmlspecialchars($appid, ENT_QUOTES, 'UTF-8') ?>', 'ws_enabled', this)">
                 <span class="slider"></span>
               </label>
               <span class="badge <?= $wsEnabled ? 'badge-success' : 'badge-secondary' ?> js-badge-ws_enabled" style="margin-left:6px;">
@@ -105,9 +105,9 @@ $bots = getBots();
             </td>
             <td class="text-muted" style="white-space:nowrap;"><?= $createdAt ?></td>
             <td class="text-right">
-              <button class="btn btn-outline btn-sm" onclick="fetchBotInfo('<?= $appid ?>', this)">获取信息</button>
-              <button class="btn btn-outline btn-sm" onclick="showEditModal('<?= $appid ?>')">编辑</button>
-              <button class="btn btn-danger btn-sm" onclick="deleteBotConfirm('<?= $appid ?>')">删除</button>
+              <button class="btn btn-outline btn-sm" onclick="fetchBotInfo('<?= htmlspecialchars($appid, ENT_QUOTES, 'UTF-8') ?>', this)">获取信息</button>
+              <button class="btn btn-outline btn-sm" onclick="showEditModal('<?= htmlspecialchars($appid, ENT_QUOTES, 'UTF-8') ?>')">编辑</button>
+              <button class="btn btn-danger btn-sm" onclick="deleteBotConfirm('<?= htmlspecialchars($appid, ENT_QUOTES, 'UTF-8') ?>')">删除</button>
             </td>
           </tr>
           <?php endforeach; ?>

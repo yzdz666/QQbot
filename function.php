@@ -1236,37 +1236,43 @@ function killProcess($pid, $signal = 15) {
  */
 function getPhpBinary() {
     $phpBin = PHP_BINARY;
+    $candidates = [];
 
-    // PHP_BINARY 有时返回空或 'php'
-    if (empty($phpBin) || $phpBin === 'php' || $phpBin === 'auto') {
-        // 降级: 尝试 PHP_BINDIR (但可能受 open_basedir 限制)
-        $candidates = [
-            PHP_BINDIR . '/php',
-            PHP_BINDIR . '/php8',
-            PHP_BINDIR . '/php8.1',
-            PHP_BINDIR . '/php8.2',
-            PHP_BINDIR . '/php8.3',
-            '/usr/bin/php',
-            '/usr/local/bin/php',
-        ];
-        foreach ($candidates as $candidate) {
-            if (@file_exists($candidate) && @is_executable($candidate)) {
-                return $candidate;
-            }
+    if (!empty($phpBin) && $phpBin !== 'php' && $phpBin !== 'auto') {
+        // PHP-FPM 下 PHP_BINARY 指向 sbin/php-fpm，拿它跑 CLI 脚本会被当成
+        // 再起一个 FPM 实例（还可能因 root 身份直接报错）。这里回退到同版本的 bin/php。
+        if (basename($phpBin) === 'php-fpm' || preg_match('#/sbin/php-fpm[0-9.]*$#', $phpBin)) {
+            $candidates[] = dirname(dirname($phpBin)) . '/bin/php';
+        } else {
+            return $phpBin;
         }
-
-        // 最后降级: shell_exec('which php')（可能被禁用）
-        if (function_exists('shell_exec')) {
-            $found = trim(@shell_exec('which php 2>/dev/null') ?: '');
-            if (!empty($found) && @file_exists($found)) {
-                return $found;
-            }
-        }
-
-        return 'php'; // 依赖 PATH
     }
 
-    return $phpBin;
+    // PHP_BINARY 为空、为 'php'，或上面识别出是 php-fpm 时的候选列表
+    $candidates = array_merge($candidates, [
+        PHP_BINDIR . '/php',
+        PHP_BINDIR . '/php8',
+        PHP_BINDIR . '/php8.1',
+        PHP_BINDIR . '/php8.2',
+        PHP_BINDIR . '/php8.3',
+        '/usr/bin/php',
+        '/usr/local/bin/php',
+    ]);
+    foreach ($candidates as $candidate) {
+        if (@file_exists($candidate) && @is_executable($candidate)) {
+            return $candidate;
+        }
+    }
+
+    // 最后降级: shell_exec('which php')（可能被禁用）
+    if (function_exists('shell_exec')) {
+        $found = trim(@shell_exec('which php 2>/dev/null') ?: '');
+        if (!empty($found) && @file_exists($found)) {
+            return $found;
+        }
+    }
+
+    return 'php'; // 依赖 PATH
 }
 
 // ==================== 插件名规范化辅助（修复 GBK 等非 UTF-8 文件名插件后台显示为乱码/空白的问题） ====================
@@ -1613,6 +1619,31 @@ function 后台操作记录($action, $detail = '', $appid = '') {
 
 // ==================== 机器人管理函数 ====================
 
+/**
+ * 取某个机器人的插件启用配置（唯一实现，避免 WebHook/WS/后台各自算不一致）
+ * 规则：插件文件存在即启用，除非 plugin_status 里对该 appid 显式写了 enabled=0。
+ */
+function 获取插件启用配置($appid) {
+    $config = [];
+    $dir = APP_ROOT . 'plugin/';
+    $files = is_dir($dir) ? glob($dir . '*.php') : [];
+    $disabled = [];
+    foreach ((array)db()->fetchAll(
+        "SELECT plugin_name, enabled FROM plugin_status WHERE appid = ?", [$appid]
+    ) as $row) {
+        if (intval($row['enabled']) === 0) {
+            $disabled[插件规范名($row['plugin_name'])] = true;
+        }
+    }
+    foreach ($files as $file) {
+        $name = 插件规范名(basename($file, '.php'));
+        if ($name !== '' && !isset($disabled[$name])) {
+            $config[$name] = true;
+        }
+    }
+    return $config;
+}
+
 function getBots() {
     return db()->fetchAll("SELECT * FROM bots ORDER BY created_at");
 }
@@ -1659,16 +1690,23 @@ function updateBot($appid, $data) {
 
 // ==================== 事件去重 ====================
 
-function isEventProcessed($eventId) {
+function isEventProcessed($eventId, $appid = '') {
     if (empty($eventId)) return false;
-    $row = db()->fetch("SELECT event_id FROM event_dedup WHERE event_id = ?", [$eventId]);
+    // 必须带 appid：不同机器人可能收到同一个事件 ID，不能互相去重
+    $row = db()->fetch(
+        "SELECT event_id FROM event_dedup WHERE appid = ? AND event_id = ?",
+        [(string)$appid, (string)$eventId]
+    );
     return $row !== false;
 }
 
 function markEventProcessed($eventId, $appid = null) {
     if (empty($eventId)) return;
     try {
-        db()->execute("INSERT OR IGNORE INTO event_dedup (event_id, appid) VALUES (?, ?)", [$eventId, $appid]);
+        db()->execute(
+            "INSERT OR IGNORE INTO event_dedup (appid, event_id) VALUES (?, ?)",
+            [(string)($appid ?? ''), (string)$eventId]
+        );
         // [bugfix] 原版只增不删, event_dedup 表无限膨胀; 去重仅需覆盖官方重试窗口, 保留3天即可
         if (random_int(1, 50) === 1) { // 2% 概率顺带清理, 避免每次写事件都多一条 DELETE
             db()->execute("DELETE FROM event_dedup WHERE created_at < datetime('now','localtime','-3 day')");

@@ -72,6 +72,11 @@ if (strpos($contentType, 'application/json') !== false) {
 
 $action = $input['action'] ?? $_GET['action'] ?? '';
 
+// 写操作必须 POST，避免 GET 传参绕过 CSRF
+if (in_array($action, ['save_config', 'generate', 'save'], true)) {
+    Auth::requirePost();
+}
+
 switch ($action) {
     // ========== 获取 AI 配置 ==========
     case 'get_config':
@@ -230,6 +235,12 @@ switch ($action) {
 
         if (empty($name) || empty($code)) {
             die(json_encode(['success' => false, 'error' => '插件名或代码为空']));
+        }
+
+        // 与上传/在线编辑一致：AI 生成的代码也要过高危扫描
+        $scan = 插件安全扫描($code);
+        if ($scan['status'] === 'block') {
+            die(json_encode(['success' => false, 'error' => '代码包含高危内容，已拒绝保存：' . ($scan['summary'] ?? '')]));
         }
 
         $name = preg_replace('/[^a-zA-Z0-9_\x{4e00}-\x{9fa5}]/u', '', $name);

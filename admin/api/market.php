@@ -26,6 +26,11 @@ if (in_array($method, ['POST', 'PUT', 'PATCH', 'DELETE'], true)) {
 $action = $_GET['action'] ?? $_POST['action'] ?? '';
 $base = 市场地址();
 
+// 写操作必须 POST：GET 下 save_source 会因为读不到 $_POST['url'] 而误把市场地址恢复默认
+if (in_array($action, ['save_source', 'install', 'uninstall'], true)) {
+    Auth::requirePost();
+}
+
 switch ($action) {
     case 'test':
         $target = trim((string)($_POST['url'] ?? $_GET['url'] ?? ''));

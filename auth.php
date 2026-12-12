@@ -293,6 +293,23 @@ class Auth {
     }
 
     /**
+     * 写操作必须走 POST：这些遗留接口从 $_REQUEST/$_GET 取参数，
+     * GET 请求会绕过 requireWriteProtection 的 CSRF 校验（浏览器发 GET 不带 CSRF 头），
+     * 恶意页面只要诱导管理员访问一条链接就能删机器人/插件、改配置。
+     */
+    public static function requirePost() {
+        if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'POST') {
+            if (function_exists('json_response')) {
+                json_response(['success' => false, 'message' => '该操作仅支持 POST'], 405);
+            }
+            http_response_code(405);
+            header('Content-Type: application/json; charset=utf-8');
+            echo json_encode(['success' => false, 'message' => '该操作仅支持 POST']);
+            exit;
+        }
+    }
+
+    /**
      * 写操作防护：同源校验 + CSRF 令牌校验
      * 前端由 admin/header.php 注入的脚本自动为 fetch / XHR 附加 X-CSRF-Token。
      */

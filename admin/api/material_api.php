@@ -41,6 +41,11 @@ if (!Auth::check()) {
 
 $action = $_GET['action'] ?? $_POST['action'] ?? '';
 
+// 上传/删除是写操作，必须 POST（避免 GET 传参绕过 CSRF）
+if (in_array($action, ['upload', 'upload_chunk', 'upload_complete', 'delete'], true)) {
+    Auth::requirePost();
+}
+
 /**
  * 根据 appid 建立 bot.php 运行上下文（素材接口只需要 appid/secret/env）
  */

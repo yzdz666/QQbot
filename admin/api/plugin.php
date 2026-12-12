@@ -36,43 +36,25 @@ $type  = $input['type'] ?? $_GET['type'] ?? '';
 $appid = $input['appid'] ?? $_GET['appid'] ?? '';
 $name  = $input['name'] ?? $_GET['name'] ?? '';
 
+// 写操作必须 POST（这些接口支持 GET 传参，否则会绕过 CSRF）
+if (in_array($type, ['open', 'close', 'add', 'delete', 'write'], true)) {
+    Auth::requirePost();
+}
+
 $pluginDir = dirname(__DIR__, 2) . '/plugin/';
 
 switch ($type) {
     case 'list':
         // 返回 appid 的已启用插件列表（与 index.php initAppContext 逻辑一致）
         // 默认启用所有存在的插件，除非被显式禁用
-        $pluginDirFull = dirname(__DIR__, 2) . '/plugin/';
-        $pluginFiles = is_dir($pluginDirFull) ? glob($pluginDirFull . '*.php') : [];
-
-        // 获取被显式禁用的插件
-        $disabledPlugins = [];
-        $rows = db()->fetchAll(
-            "SELECT plugin_name, enabled FROM plugin_status WHERE appid = ?",
-            [$appid]
-        );
-        if (is_array($rows)) {
-            foreach ($rows as $row) {
-                if (intval($row['enabled']) === 0) {
-                    $disabledPlugins[$row['plugin_name']] = true;
-                }
-            }
-        }
-
-        $plugins = [];
-        foreach ($pluginFiles as $file) {
-            $name = basename($file, '.php');
-            if (!isset($disabledPlugins[$name])) {
-                $plugins[$name] = true;
-            }
-        }
-        echo json_encode($plugins, JSON_UNESCAPED_UNICODE);
+        echo json_encode(获取插件启用配置($appid), JSON_UNESCAPED_UNICODE);
         break;
 
     case 'open':
         if (empty($appid) || empty($name)) {
             die(json_encode(['code' => 400, 'msg' => '缺少参数']));
         }
+        $name = 插件规范名($name);
         try {
             db()->execute(
                 "INSERT OR IGNORE INTO plugin_status (appid, plugin_name, enabled) VALUES (?, ?, 1)",
@@ -92,6 +74,7 @@ switch ($type) {
         if (empty($appid) || empty($name)) {
             die(json_encode(['code' => 400, 'msg' => '缺少参数']));
         }
+        $name = 插件规范名($name);
         try {
             // 先 INSERT OR IGNORE 确保记录存在，再 UPDATE 设置为禁用
             // 修复：原代码仅 UPDATE，无记录时禁用操作无效（刷新后仍显示已启用）
@@ -194,9 +177,17 @@ switch ($type) {
             }
         }
 
+        // 与主入口的在线编辑一致：不能绕过高危代码扫描
+        $scan = 插件安全扫描($content);
+        if ($scan['status'] === 'block') {
+            die(json_encode([
+                'code' => 400,
+                'msg' => '插件包含高危代码，已拒绝保存：' . ($scan['summary'] ?? ''),
+            ], JSON_UNESCAPED_UNICODE));
+        }
+
         $safeName = preg_replace('/[^a-zA-Z0-9_\x{4e00}-\x{9fa5}]/u', '', $name);
         $path = $pluginDir . $safeName . '.php';
-        // 确保 plugin 目录存在
         if (!is_dir($pluginDir)) {
             mkdir($pluginDir, 0755, true);
         }

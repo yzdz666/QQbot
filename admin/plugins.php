@@ -120,11 +120,15 @@ function formatFileSize($bytes)
         </span>
       <?php endif; ?>
     </h3>
-    <?php if (count($plugins) > 8): ?>
-    <div class="plugin-search" style="margin-left:auto;">
+    <div style="margin-left:auto; display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+      <?php if ($selectedBot && !empty($plugins)): ?>
+      <button class="btn btn-outline btn-sm plugin-bulk-btn" onclick="toggleAllPlugins(1)">全部开启</button>
+      <button class="btn btn-danger btn-sm plugin-bulk-btn" onclick="toggleAllPlugins(0)">全部关闭</button>
+      <?php endif; ?>
+      <?php if (count($plugins) > 8): ?>
       <input type="text" id="pluginSearch" class="form-control" placeholder="搜索插件名..." style="width:220px; display:inline-block; height:34px;" oninput="filterPluginRows(this.value)">
+      <?php endif; ?>
     </div>
-    <?php endif; ?>
   </div>
   <div class="card-body no-padding">
     <?php if (empty($plugins)): ?>
@@ -433,6 +437,31 @@ function togglePlugin(pluginName, checkbox) {
                     }
                 }
             }
+        }
+    });
+}
+
+// ==================== 一键开启/关闭当前机器人全部插件 ====================
+function toggleAllPlugins(enabled) {
+    if (!selectedAppid) {
+        alert('请先选择机器人');
+        return;
+    }
+    var label = enabled === 1 ? '开启' : '关闭';
+    if (!confirm('确定要' + label + '机器人 ' + selectedAppid + ' 的全部插件吗？')) {
+        return;
+    }
+    var buttons = document.querySelectorAll('.plugin-bulk-btn');
+    buttons.forEach(function (b) { b.disabled = true; });
+    apiCall('plugin_toggle_all', {
+        appid: selectedAppid,
+        enabled: enabled
+    }, function (res) {
+        buttons.forEach(function (b) { b.disabled = false; });
+        if (res.success) {
+            location.reload();
+        } else {
+            alert(res.message || '批量操作失败');
         }
     });
 }

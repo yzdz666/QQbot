@@ -194,10 +194,14 @@ class Database {
             "CREATE INDEX IF NOT EXISTS idx_syslogs_created ON system_logs(created_at)",
 
             // 事件去重表
+            // 事件去重表：按 (appid, event_id) 唯一。
+            // 不能只用 event_id：多个机器人可能收到同一个事件 ID（同群同一条消息），
+            // 共用主键会让第二个机器人把事件当成"重复"直接丢弃，表现为插件全部不触发。
             "CREATE TABLE IF NOT EXISTS event_dedup (
-                event_id TEXT PRIMARY KEY,
-                appid TEXT,
-                created_at TEXT DEFAULT (datetime('now','localtime'))
+                appid TEXT NOT NULL DEFAULT '',
+                event_id TEXT NOT NULL,
+                created_at TEXT DEFAULT (datetime('now','localtime')),
+                PRIMARY KEY (appid, event_id)
             )",
 
             // 会话表
@@ -304,6 +308,9 @@ class Database {
         // ==================== 数据库迁移：为已有表添加新字段 ====================
         $this->migrateColumns();
 
+        // ==================== 数据库迁移：事件去重改为按机器人隔离 ====================
+        $this->migrateEventDedup();
+
         // 插入默认AI配置
         $count = $this->pdo->query("SELECT COUNT(*) FROM ai_config")->fetchColumn();
         if ($count == 0) {
@@ -371,6 +378,42 @@ class Database {
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * 迁移 event_dedup：旧库主键是 event_id，多机器人会互相顶掉事件。
+     * SQLite 不能直接改主键，这里重建表；去重数据只保留 3 天，丢失无影响。
+     */
+    private function migrateEventDedup() {
+        try {
+            $cols = $this->pdo->query("PRAGMA table_info(event_dedup)")->fetchAll();
+            if (empty($cols)) return;
+
+            $pk = [];
+            foreach ($cols as $c) {
+                if (intval($c['pk']) > 0) $pk[intval($c['pk'])] = $c['name'];
+            }
+            ksort($pk);
+            if (count($pk) === 2 && $pk[1] === 'appid' && $pk[2] === 'event_id') {
+                return; // 已是新结构
+            }
+
+            $this->pdo->exec('BEGIN IMMEDIATE');
+            $this->pdo->exec("ALTER TABLE event_dedup RENAME TO event_dedup_old");
+            $this->pdo->exec("CREATE TABLE event_dedup (
+                appid TEXT NOT NULL DEFAULT '',
+                event_id TEXT NOT NULL,
+                created_at TEXT DEFAULT (datetime('now','localtime')),
+                PRIMARY KEY (appid, event_id)
+            )");
+            // 旧数据的 appid 可能是 NULL，统一成空串；同一 event_id 只保留一条
+            $this->pdo->exec("INSERT OR IGNORE INTO event_dedup (appid, event_id, created_at)
+                SELECT COALESCE(appid, ''), event_id, created_at FROM event_dedup_old");
+            $this->pdo->exec("DROP TABLE event_dedup_old");
+            $this->pdo->exec('COMMIT');
+        } catch (Throwable $e) {
+            try { $this->pdo->exec('ROLLBACK'); } catch (Throwable $e2) {}
         }
     }
 

@@ -26,6 +26,11 @@ if (in_array($method, ['POST', 'PUT', 'PATCH', 'DELETE'], true)) {
 
 $action = $_GET['action'] ?? $_POST['action'] ?? '';
 
+// 系统更新相关写操作必须 POST（避免 GET 传参绕过 CSRF）
+if (in_array($action, ['save', 'download', 'apply', 'clear_temp'], true)) {
+    Auth::requirePost();
+}
+
 switch ($action) {
     case 'status':
         $状态 = 更新状态();

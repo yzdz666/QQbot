@@ -30,6 +30,11 @@ if (!Auth::check()) {
 
 $action = $_GET['action'] ?? $_POST['action'] ?? '';
 
+// 发消息是写操作，必须 POST（避免 GET 传参绕过 CSRF 让管理员账号被利用发消息）
+if (in_array($action, ['send'], true)) {
+    Auth::requirePost();
+}
+
 // 解析时长字符串: 30s / 10m / 1h / 7d → 秒数
 function parseDuration($str) {
     $str = trim($str);

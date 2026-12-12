@@ -191,13 +191,13 @@ foreach ($bots as $bot) {
     );
     if (is_array($rows)) {
         foreach ($rows as $row) {
-            $disabledPlugins[$row['plugin_name']] = true;
+            $disabledPlugins[插件规范名($row['plugin_name'])] = true;
         }
     }
 
     // 默认启用所有存在的插件，除非被显式禁用
     foreach ($allPluginFiles as $file) {
-        $name = basename($file, '.php');
+        $name = 插件规范名(basename($file, '.php'));
         if (isset($disabledPlugins[$name])) continue; // 跳过被禁用的插件
         $real = realpath($file);
         if ($real && !isset($pluginFiles[$real])) {

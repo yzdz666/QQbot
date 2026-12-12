@@ -203,6 +203,15 @@ try {
             return json_encode(['id' => appid, 'username' => 'Simulated Bot', 'simulated' => true]);
         }
 
+        // bot.php 里的管理员判断在模拟环境没有加载，这里给个桩函数，
+        // 否则插件调用 是否管理员() 会直接 fatal，整个模拟请求 500。
+        // 模拟环境返回 true，方便直接测试管理员指令。
+        if (!function_exists('是否管理员')) {
+            function 是否管理员() {
+                return true;
+            }
+        }
+
         function 推送到群($groupOpenid, $content, $msgType = 0) {
             global $capturedOutputs;
             $capturedOutputs[] = [
@@ -277,35 +286,36 @@ try {
         $pluginFile = null;
 
         if (!empty($pluginName)) {
-            // 测试指定插件
-            $candidate = $pluginDir . $pluginName . '.php';
-            if (!file_exists($candidate)) {
-                // 尝试直接作为文件名
+            // 测试指定插件（兼容 GBK 文件名与 .php 后缀）
+            $base = preg_replace('/\.php$/i', '', (string)$pluginName);
+            $pluginFile = 插件真实文件($base);
+            if ($pluginFile === null) {
                 $candidate = $pluginDir . $pluginName;
+                if (file_exists($candidate)) {
+                    $pluginFile = $candidate;
+                }
             }
-            if (!file_exists($candidate)) {
+            if ($pluginFile === null) {
                 json_response(['code' => 404, 'msg' => '插件文件不存在']);
             }
-            $pluginFile = $candidate;
         } else {
-            // 没有指定插件，遍历所有已启用的插件
-            $enabledPlugins = db()->fetchAll(
-                "SELECT plugin_name FROM plugin_status WHERE appid = ? AND enabled = 1",
-                [$appid]
-            );
-            if (empty($enabledPlugins)) {
+            // 与真实运行一致：文件存在即启用，除非对该 appid 显式禁用。
+            // 旧逻辑只加载 plugin_status 里显式 enabled=1 的插件，
+            // 新装/未写状态的插件会被当成"未启用"，模拟结果与线上不一致。
+            $enabledConfig = 获取插件启用配置($appid);
+            if (empty($enabledConfig)) {
                 json_response(['code' => 404, 'msg' => '没有启用的插件']);
             }
             // 依次加载所有启用的插件
-            foreach ($enabledPlugins as $ep) {
-                $candidate = $pluginDir . $ep['plugin_name'] . '.php';
-                if (file_exists($candidate)) {
+            foreach (array_keys($enabledConfig) as $epName) {
+                $candidate = 插件真实文件($epName);
+                if ($candidate && file_exists($candidate)) {
                     // 在沙箱中执行
                     ob_start();
                     try {
                         include($candidate);
-                    } catch (Exception $e) {
-                        $logOutputs[] = '插件 ' . $ep['plugin_name'] . ' 执行错误: ' . $e->getMessage();
+                    } catch (Throwable $e) {
+                        $logOutputs[] = '插件 ' . $epName . ' 执行错误: ' . $e->getMessage();
                     }
                     ob_end_clean();
                 }
@@ -333,7 +343,7 @@ try {
 
         try {
             include($pluginFile);
-        } catch (Exception $e) {
+        } catch (Throwable $e) {
             $logOutputs[] = '插件执行错误: ' . $e->getMessage();
             $logOutputs[] = '错误文件: ' . $e->getFile() . ':' . $e->getLine();
         }
@@ -363,6 +373,6 @@ try {
     } else {
         json_response(['code' => 400, 'msg' => '未知操作: ' . htmlspecialchars($action)]);
     }
-} catch (Exception $e) {
+} catch (Throwable $e) {
     json_response(['code' => 500, 'msg' => '服务器错误: ' . $e->getMessage()]);
 }

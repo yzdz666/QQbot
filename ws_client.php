@@ -463,8 +463,19 @@ class WebSocketClient {
             $phpBin = PHP_BINARY;
         }
 
+        // nohup 不是所有环境都有（精简容器/部分面板）；没有它时直接后台执行，
+        // 否则 sh 会报 "nohup: not found"，事件被静默丢弃、插件看起来"不回复"。
+        $nohup = '';
+        foreach (['/usr/bin/nohup', '/bin/nohup', '/usr/local/bin/nohup'] as $n) {
+            if (@is_executable($n)) { $nohup = escapeshellarg($n) . ' '; break; }
+        }
+        if ($nohup === '' && function_exists('shell_exec')) {
+            $found = trim((string)@shell_exec('command -v nohup 2>/dev/null'));
+            if ($found !== '') $nohup = escapeshellarg($found) . ' ';
+        }
+
         if (function_exists('popen')) {
-            $cmd = 'nohup ' . escapeshellarg($phpBin) . " {$script} {$appidArg} {$dataArg}"
+            $cmd = $nohup . escapeshellarg($phpBin) . " {$script} {$appidArg} {$dataArg}"
                  . " >> {$logFileArg} 2>&1 &";
             $handle = @popen($cmd, 'r');
             if ($handle !== false) {
@@ -475,7 +486,7 @@ class WebSocketClient {
         }
 
         if (function_exists('shell_exec')) {
-            $cmd = 'nohup ' . escapeshellarg($phpBin) . " {$script} {$appidArg} {$dataArg}"
+            $cmd = $nohup . escapeshellarg($phpBin) . " {$script} {$appidArg} {$dataArg}"
                  . " >> {$logFileArg} 2>&1 &";
             @shell_exec($cmd);
             return;
@@ -487,7 +498,7 @@ class WebSocketClient {
                 1 => ['pipe', 'w'],
                 2 => ['pipe', 'w'],
             ];
-            $innerCmd = 'nohup ' . escapeshellarg($phpBin) . " {$script} {$appidArg} {$dataArg}"
+            $innerCmd = $nohup . escapeshellarg($phpBin) . " {$script} {$appidArg} {$dataArg}"
                        . " >> {$logFileArg} 2>&1 & echo $!";
             $proc = @proc_open('bash -c ' . escapeshellarg($innerCmd), $descriptorSpec, $pipes);
             if (is_resource($proc)) {
@@ -500,7 +511,7 @@ class WebSocketClient {
         }
 
         if (function_exists('exec')) {
-            $cmd = 'nohup ' . escapeshellarg($phpBin) . " {$script} {$appidArg} {$dataArg}"
+            $cmd = $nohup . escapeshellarg($phpBin) . " {$script} {$appidArg} {$dataArg}"
                  . " >> {$logFileArg} 2>&1 &";
             @exec($cmd);
         }
@@ -962,7 +973,11 @@ class WsSupervisor {
 
         // 方案2: popen + nohup（无法拿 PID，等子进程自己写 PID 文件）
         if (function_exists('popen')) {
-            $handle = @popen('nohup ' . $cmd . ' >> ' . escapeshellarg($logFile) . ' 2>&1 &', 'r');
+            $nohup = '';
+            foreach (['/usr/bin/nohup', '/bin/nohup', '/usr/local/bin/nohup'] as $n) {
+                if (@is_executable($n)) { $nohup = escapeshellarg($n) . ' '; break; }
+            }
+            $handle = @popen($nohup . $cmd . ' >> ' . escapeshellarg($logFile) . ' 2>&1 &', 'r');
             if ($handle !== false) {
                 @fgets($handle);
                 pclose($handle);

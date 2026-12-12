@@ -72,6 +72,10 @@ switch ($action) {
         if (empty($appid) || empty($secret)) {
             json_response(['success' => false, 'message' => 'AppID和Secret不能为空']);
         }
+        // AppID 只允许字母/数字/下划线/横杠：防止存储型 XSS、命令与路径注入
+        if (!preg_match('/^[A-Za-z0-9_-]{3,64}$/', $appid)) {
+            json_response(['success' => false, 'message' => 'AppID格式不合法（仅允许字母、数字、下划线、横杠，3~64位）']);
+        }
         addBot($appid, $secret, $env);
         后台操作记录('添加机器人', $appid . ' (' . $env . ')');
         json_response(['success' => true, 'message' => '机器人添加成功']);
@@ -85,6 +89,18 @@ switch ($action) {
         }
         if (empty($appid)) {
             json_response(['success' => false, 'message' => 'AppID不能为空']);
+        }
+        if (!getBot($appid)) {
+            json_response(['success' => false, 'message' => '机器人不存在']);
+        }
+        // 自定义 WS 地址只允许 ws:// 或 wss://，避免把守护进程指向内网任意服务
+        if (isset($data['ws_url']) && trim($data['ws_url']) !== '') {
+            $parts = parse_url(trim($data['ws_url']));
+            $scheme = is_array($parts) ? strtolower($parts['scheme'] ?? '') : '';
+            if (!is_array($parts) || !in_array($scheme, ['ws', 'wss'], true) || empty($parts['host'])
+                || isset($parts['user']) || isset($parts['pass'])) {
+                json_response(['success' => false, 'message' => 'WS地址不合法，需为 ws:// 或 wss:// 开头且不能带账号密码']);
+            }
         }
         updateBot($appid, $data);
         后台操作记录('更新机器人', $appid . ' 字段: ' . implode(',', array_keys($data)), $appid);
@@ -427,6 +443,69 @@ switch ($action) {
         }
         break;
 
+    case 'plugin_toggle_all':
+        // 一键开启/关闭某个机器人的全部插件（只影响该 appid）
+        $appid = trim($_POST['appid'] ?? '');
+        $enabled = intval($_POST['enabled'] ?? 0) === 1 ? 1 : 0;
+        if ($appid === '') {
+            json_response(['success' => false, 'message' => '请先选择机器人']);
+        }
+        if (!getBot($appid)) {
+            json_response(['success' => false, 'message' => '机器人不存在']);
+        }
+        $files = glob(__DIR__ . '/../plugin/*.php') ?: [];
+        $names = [];
+        foreach ($files as $file) {
+            $n = 插件规范名(basename($file, '.php'));
+            if ($n !== '') $names[] = $n;
+        }
+        if (empty($names)) {
+            json_response(['success' => false, 'message' => '插件目录为空']);
+        }
+        try {
+            $pdo = db()->getPdo();
+            $pdo->beginTransaction();
+            $ins = $pdo->prepare("INSERT OR IGNORE INTO plugin_status (appid, plugin_name, enabled) VALUES (?, ?, ?)");
+            $upd = $pdo->prepare("UPDATE plugin_status SET enabled = ? WHERE appid = ? AND plugin_name = ?");
+            foreach (array_unique($names) as $n) {
+                $ins->execute([$appid, $n, $enabled]);
+                $upd->execute([$enabled, $appid, $n]);
+            }
+            $pdo->commit();
+
+            // 回读校验，确认每个插件都写成功
+            $rows = db()->fetchAll("SELECT plugin_name, enabled FROM plugin_status WHERE appid = ?", [$appid]);
+            $map = [];
+            foreach ($rows as $row) {
+                $map[插件规范名($row['plugin_name'])] = intval($row['enabled']);
+            }
+            $mismatch = [];
+            foreach (array_unique($names) as $n) {
+                if (!isset($map[$n]) || $map[$n] !== $enabled) $mismatch[] = $n;
+            }
+            if (!empty($mismatch)) {
+                json_response([
+                    'success' => false,
+                    'message' => '部分插件状态写入失败：' . implode('、', array_slice($mismatch, 0, 5)),
+                ]);
+            }
+
+            $count = count(array_unique($names));
+            后台操作记录($enabled === 1 ? '一键开启全部插件' : '一键关闭全部插件', $count . ' 个', $appid);
+            json_response([
+                'success' => true,
+                'message' => ($enabled === 1 ? '已开启' : '已关闭') . '该机器人的 ' . $count . ' 个插件',
+                'enabled' => $enabled,
+                'count' => $count,
+            ]);
+        } catch (Throwable $e) {
+            if (isset($pdo) && $pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            json_response(['success' => false, 'message' => '批量写入失败: ' . $e->getMessage()]);
+        }
+        break;
+
     case 'plugin_create':
         $pluginName = trim($_POST['plugin_name'] ?? '');
         if (!preg_match('/^[\w\-\x{4e00}-\x{9fff}\x{3400}-\x{4dbf}]+$/u', $pluginName)) {
@@ -595,6 +674,14 @@ switch ($action) {
         $pluginDir = __DIR__ . '/../plugin/';
         if (!is_dir($pluginDir)) {
             mkdir($pluginDir, 0755, true);
+        }
+        // 与上传保持一致：在线编辑也不能绕过高危代码扫描
+        $scan = 插件安全扫描($content);
+        if ($scan['status'] === 'block') {
+            json_response([
+                'success' => false,
+                'message' => '插件包含高危代码，已拒绝保存：' . ($scan['summary'] ?? ''),
+            ]);
         }
         // 已存在同规范名文件（可能是 GBK 文件名）时写回原文件，避免产生重复插件
         $existing = 插件真实文件($pluginName);

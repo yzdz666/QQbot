@@ -32,6 +32,11 @@ if (!Auth::check()) {
 
 $action = $_GET['action'] ?? $_POST['action'] ?? '';
 
+// 移除成员/黑名单/入群审批是写操作，必须 POST（避免 GET 传参绕过 CSRF）
+if (in_array($action, ['batch_remove_members', 'blacklist_op', 'join_approve'], true)) {
+    Auth::requirePost();
+}
+
 /**
  * 解析成员 openid 列表参数: 支持 JSON 数组 / 逗号 / 换行 / 空格分隔
  * @param mixed $raw
