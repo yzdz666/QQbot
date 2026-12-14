@@ -158,13 +158,10 @@ function ws机器人签名($bot) {
 function ws写入连接状态($appid, $status, $message = '', $pid = 0) {
     try {
         db()->execute(
-            "INSERT INTO ws_bot_status (appid, status, message, pid, updated_at)
-             VALUES (?, ?, ?, ?, datetime('now','localtime'))
-             ON CONFLICT(appid) DO UPDATE SET
-               status = excluded.status,
-               message = excluded.message,
-               pid = excluded.pid,
-               updated_at = excluded.updated_at",
+            // 用 INSERT OR REPLACE 而不是 ON CONFLICT：CentOS 7 自带 SQLite 3.7
+            // 不支持 UPSERT 语法（3.24+ 才有），会导致状态永远写不进去。
+            "INSERT OR REPLACE INTO ws_bot_status (appid, status, message, pid, updated_at)
+             VALUES (?, ?, ?, ?, datetime('now','localtime'))",
             [(string)$appid, (string)$status, (string)$message, intval($pid)]
         );
     } catch (Throwable $e) {

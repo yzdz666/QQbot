@@ -69,6 +69,7 @@ include(APP_ROOT . "function/tuwen.php");
 include_once(APP_ROOT . "function/silk.php");
 include_once(APP_ROOT . "function/customapi.php");
 include_once(APP_ROOT . "function/ws_pool.php");
+include_once(APP_ROOT . "function/apitest_catalog.php");
 
 // 定义 sodium 常量（如果未定义）
 if (!defined('SODIUM_CRYPTO_SIGN_SEEDBYTES')) {
@@ -985,6 +986,11 @@ function truncateFileSafe($file) {
  * @return string 例如 https://api.bot.qq.com
  */
 function getApiBase($env = '正式') {
+    // 仅命令行允许覆盖（本地联调/自动化测试用），Web 请求不受外部参数影响
+    if (in_array(PHP_SAPI, ['cli', 'cli-server'], true)) {
+        $override = getenv('QQBOT_API_BASE');
+        if ($override) return rtrim($override, '/');
+    }
     return 'https://api.bot.qq.com';
 }
 
@@ -994,6 +1000,10 @@ function getApiBase($env = '正式') {
  * @return string
  */
 function getApiTokenUrl() {
+    if (in_array(PHP_SAPI, ['cli', 'cli-server'], true)) {
+        $override = getenv('QQBOT_API_BASE');
+        if ($override) return rtrim($override, '/') . '/app/getAppAccessToken';
+    }
     return 'https://api.bot.qq.com/app/getAppAccessToken';
 }
 
@@ -1935,6 +1945,102 @@ function getBotInfo($appid, $secret, $env = '正式') {
  * @param string $appid  机器人AppID
  * @return array         ['success'=>bool, 'data'=>..., 'message'=>...]
  */
+/**
+ * 取指定机器人的 access_token（与 BOT凭证 共用缓存，但显式传 bot，不依赖常量）
+ */
+function getBotAccessToken($bot, $force = false) {
+    $appid = (string)($bot['appid'] ?? '');
+    $secret = (string)($bot['secret'] ?? '');
+    if ($appid === '' || $secret === '') return '';
+    if (!$force) {
+        $expire = intval(读('function/' . $appid, 'time', 0));
+        if (time() < $expire) {
+            $cached = (string)读('function/' . $appid, 'Access', '');
+            if ($cached !== '') return $cached;
+        }
+    }
+    $resp = curl(
+        getApiTokenUrl(),
+        'POST',
+        ['Content-Type: application/json'],
+        json_encode(['appId' => $appid, 'clientSecret' => $secret])
+    );
+    $data = json_decode((string)$resp, true);
+    if (!is_array($data) || empty($data['access_token'])) return '';
+    $ttl = intval($data['expires_in'] ?? 7200);
+    写('function/' . $appid, 'time', time() + max(60, $ttl - 60));
+    写('function/' . $appid, 'Access', (string)$data['access_token']);
+    return (string)$data['access_token'];
+}
+
+/**
+ * 调用官方 API（显式机器人，不依赖 appid/secret/type 常量）
+ * 返回 ['ok'=>bool,'http'=>int,'body'=>string,'json'=>mixed,'error'=>string]
+ */
+function botApiCall($bot, $method, $path, $body = null, $timeout = 15, $allowRetry = true) {
+    $token = getBotAccessToken($bot);
+    if ($token === '') {
+        return ['ok' => false, 'http' => 0, 'body' => '', 'json' => null, 'error' => '获取 access_token 失败'];
+    }
+    $url = getApiBase($bot['env'] ?? '正式') . $path;
+    $headers = ['Authorization: QQBot ' . $token];
+    if ($body !== null) $headers[] = 'Content-Type: application/json';
+
+    $insecure = false;
+    try { $insecure = db()->getSetting('ssl_insecure', '0') === '1'; } catch (Throwable $e) {}
+
+    $ch = curl_init($url);
+    curl_setopt_array($ch, [
+        CURLOPT_RETURNTRANSFER => true,
+        CURLOPT_TIMEOUT        => max(3, intval($timeout)),
+        CURLOPT_CONNECTTIMEOUT => 8,
+        CURLOPT_HTTPHEADER     => $headers,
+        CURLOPT_CUSTOMREQUEST  => strtoupper($method),
+        CURLOPT_SSL_VERIFYPEER => !$insecure,
+        CURLOPT_SSL_VERIFYHOST => $insecure ? 0 : 2,
+    ]);
+    if ($body !== null) {
+        curl_setopt($ch, CURLOPT_POSTFIELDS, is_string($body) ? $body : json_encode($body, JSON_UNESCAPED_UNICODE));
+    }
+    $resp = curl_exec($ch);
+    $err  = curl_error($ch);
+    $http = intval(curl_getinfo($ch, CURLINFO_HTTP_CODE));
+    curl_close($ch);
+
+    $json = json_decode((string)$resp, true);
+    // 缓存 token 可能刚好失效：401 时强制刷新一次再重试
+    if ($http === 401 && $allowRetry) {
+        getBotAccessToken($bot, true);
+        return botApiCall($bot, $method, $path, $body, $timeout, false);
+    }
+    $ok = ($err === '' && $http >= 200 && $http < 300);
+    return ['ok' => $ok, 'http' => $http, 'body' => (string)$resp, 'json' => $json, 'error' => $err];
+}
+
+/**
+ * 获取群公告（GET /v2/groups/{group_openid}/announces?cursor=&limit=10）
+ * 返回结构：{ announces: [{content, publish_time, pinned, publisher_openid, publisher_name, read_count, images, type}], next_cursor }
+ */
+function 获取群公告($bot, $groupOpenid, $cursor = '', $limit = 10) {
+    $gid = trim((string)$groupOpenid);
+    if ($gid === '') {
+        return ['ok' => false, 'http' => 0, 'body' => '', 'json' => null, 'error' => '缺少群 OpenID'];
+    }
+    $limit = max(1, min(50, intval($limit) ?: 10));
+    $qs = http_build_query(['cursor' => (string)$cursor, 'limit' => $limit]);
+    $res = botApiCall($bot, 'GET', '/v2/groups/' . rawurlencode($gid) . '/announces?' . $qs);
+    if ($res['ok']) {
+        $d = $res['json'];
+        if (!is_array($d) || !isset($d['announces']) || !is_array($d['announces'])) {
+            $res['ok'] = false;
+            $res['error'] = '公告返回格式异常';
+        }
+    } elseif ($res['error'] === '' && is_array($res['json'])) {
+        $res['error'] = (string)($res['json']['message'] ?? ('HTTP ' . $res['http']));
+    }
+    return $res;
+}
+
 function fetchAndUpdateBotInfo($appid) {
     $bot = getBot($appid);
     if (!$bot) {

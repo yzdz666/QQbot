@@ -1,12 +1,22 @@
 <?php
 // 系统版本信息
 return [
-    'version' => '1.8.4',
+    'version' => '1.8.5',
     'name' => '月下独酌管机',
-    'release_date' => '2026-12-12',
+    'release_date' => '2026-12-14',
     'author' => '月下独酌',
     'description' => '机器人管理后台系统',
     'changelog' => [
+        '1.8.5' => [
+            '新增群公告接口：GET /v2/groups/{group_openid}/announces?cursor=&limit=10，返回 announces + next_cursor，字段与官方 qun.json 一致',
+            '聊天记录页新增「群公告」按钮：群聊会话下可查看公告内容、置顶标记、发布人、发布时间、已读数和图片，支持游标加载更多',
+            '新增「接口调试」页面：左侧按分组列出 96 个官方接口并支持搜索，右侧可编辑路径参数、查询参数与 JSON 请求体，实时查看 HTTP 状态、耗时与响应，支持复制 cURL',
+            '新增「一键测试全部」：选择机器人后批量测试只读接口与 Token，缺少群/用户 ID 时自动取最近记录，写操作只展示不发送',
+            '修复 WS 状态显示：popen 模式下子进程启动很快，守护进程后写的「connecting」会覆盖子进程的「connected」，导致后台一直显示连接中',
+            '修复 WS 在极端环境的事件派发：proc_open / popen / shell_exec / exec 全被禁用时改用 pcntl_exec 拉起事件处理器，插件仍能正常回复',
+            'WS 环境验证：标准 proc_open、禁用 proc_open 的 popen、全部命令函数禁用的 pcntl_fork、以及没有 nohup 的精简环境，均实测连接成功并收到消息回复',
+            '兼容 CentOS 7.9 自带的 SQLite 3.7：机器人连接状态与更新配置写入改用 INSERT OR REPLACE，原来 ON CONFLICT 语法要 SQLite 3.24+，在 CentOS 7 上状态永远写不进去',
+        ],
         '1.8.4' => [
             '修复多机器人时关键词插件不触发：事件去重原来只按 event_id，两个机器人收到同一个事件 ID 时后一个会被当成重复直接丢弃；现在改为按 (appid, event_id) 去重，旧库启动时自动迁移',
             '修复 GBK 老插件文件名导致后台开关无效：WebHook、WS 和后台统一用规范化插件名比对启用状态',

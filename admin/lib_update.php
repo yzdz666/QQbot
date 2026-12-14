@@ -52,8 +52,8 @@ function 更新保存配置(string $key, string $value): void {
     $allow = ['update_repo', 'update_proxy', 'update_api_proxy', 'update_asset_hint'];
     if (!in_array($key, $allow, true)) return;
     db()->execute(
-        "INSERT INTO settings (key, value, updated_at) VALUES (?, ?, datetime('now','localtime'))
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+        // 兼容 CentOS 7 的 SQLite 3.7（不支持 ON CONFLICT DO UPDATE）
+        "INSERT OR REPLACE INTO settings (key, value, updated_at) VALUES (?, ?, datetime('now','localtime'))",
         [$key, $value]
     );
 }

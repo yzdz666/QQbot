@@ -514,6 +514,17 @@ class WebSocketClient {
             $cmd = $nohup . escapeshellarg($phpBin) . " {$script} {$appidArg} {$dataArg}"
                  . " >> {$logFileArg} 2>&1 &";
             @exec($cmd);
+            return;
+        }
+
+        // 最后兜底：所有命令执行函数都被禁用时，用 fork + exec 直接拉起事件处理器。
+        // pcntl_exec 会用新进程映像替换子进程，不会触发父进程注册的 shutdown 回调。
+        if (function_exists('pcntl_fork') && function_exists('pcntl_exec')) {
+            $pid = @pcntl_fork();
+            if ($pid === 0) {
+                @pcntl_exec($phpBin, [__DIR__ . '/ws_event_handler.php', $this->appid, $eventJson]);
+                exit(1);
+            }
         }
     }
 
@@ -913,7 +924,16 @@ class WsSupervisor {
                 $worker['restarts'] = $restarts;
                 $worker['sig'] = ws机器人签名($bot);
                 $this->log("机器人 {$appid} 子进程已启动 (PID:{$pid})");
-                ws写入连接状态($appid, 'connecting', '子进程已启动', $pid);
+                // 子进程可能已经连上并写了 connected（popen 模式启动很快），
+                // 这里不能用 connecting 覆盖掉它的真实状态，否则后台会一直显示"连接中"。
+                $states = ws读取连接状态();
+                $cur = $states[$appid] ?? null;
+                $alreadyConnected = is_array($cur)
+                    && ($cur['status'] ?? '') === 'connected'
+                    && intval($cur['pid'] ?? 0) === intval($pid);
+                if (!$alreadyConnected) {
+                    ws写入连接状态($appid, 'connecting', '子进程已启动', $pid);
+                }
             } else {
                 $worker['next_start'] = time() + 10;
                 $this->log("机器人 {$appid} 子进程启动失败，10秒后重试");

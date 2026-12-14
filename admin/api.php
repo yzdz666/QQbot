@@ -163,6 +163,36 @@ switch ($action) {
         json_response($result);
         break;
 
+    // ==================== 群公告（/v2/groups/{group_id}/announces） ====================
+    case 'group_announces':
+        $appid = trim($_POST['appid'] ?? '');
+        $groupOpenid = trim($_POST['group_openid'] ?? '');
+        $cursor = trim($_POST['cursor'] ?? '');
+        $limit = intval($_POST['limit'] ?? 10);
+        if (empty($appid) || empty($groupOpenid)) {
+            json_response(['success' => false, 'message' => 'AppID和群OpenID不能为空']);
+        }
+        $bot = getBot($appid);
+        if (!$bot) {
+            json_response(['success' => false, 'message' => '机器人不存在']);
+        }
+        $res = 获取群公告($bot, $groupOpenid, $cursor, $limit);
+        if (!$res['ok']) {
+            json_response([
+                'success' => false,
+                'message' => $res['error'] !== '' ? $res['error'] : '获取群公告失败',
+                'http'   => $res['http'],
+                'data'   => $res['json'],
+            ]);
+        }
+        json_response([
+            'success'     => true,
+            'data'        => $res['json'],
+            'announces'   => $res['json']['announces'] ?? [],
+            'next_cursor' => $res['json']['next_cursor'] ?? '',
+        ]);
+        break;
+
     // ==================== 指令面板管理 ====================
     case 'panel_list':
         $appid = trim($_POST['appid'] ?? '');

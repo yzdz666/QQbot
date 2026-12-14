@@ -1462,6 +1462,7 @@ if (!empty($bots)) {
         <div id="chatTargetActions" class="ch-actions" style="display:none;">
           <button class="btn btn-outline btn-sm" onclick="showRemarkModal()">设置备注</button>
           <button class="btn btn-outline btn-sm" id="btnGroupInfo" onclick="refreshGroupInfo()" style="display:none;">刷新群信息</button>
+          <button class="btn btn-outline btn-sm" id="btnGroupAnnounces" onclick="showGroupAnnounces()" style="display:none;">群公告</button>
           <button class="btn btn-outline btn-sm" id="btnMuteManage" onclick="showMuteModal()" style="display:none;">禁言管理</button>
           <button class="btn btn-outline btn-sm" onclick="retractLastMsg()">撤回最后消息</button>
         </div>
@@ -1469,6 +1470,7 @@ if (!empty($bots)) {
         <div class="ch-more-menu" id="chatMoreMenu">
           <button onclick="showRemarkModal();closeChatMore()">设置备注</button>
           <button data-group-only onclick="refreshGroupInfo();closeChatMore()">刷新群信息</button>
+          <button data-group-only onclick="showGroupAnnounces();closeChatMore()">群公告</button>
           <button data-group-only onclick="showMuteModal();closeChatMore()">禁言管理</button>
           <button onclick="retractLastMsg();closeChatMore()">撤回最后消息</button>
         </div>
@@ -2558,6 +2560,102 @@ function selectSession(targetId, sourceType, elem) {
     // 刷新群信息按钮仅群聊显示
     var btnGroupInfo = document.getElementById('btnGroupInfo');
     if (btnGroupInfo) btnGroupInfo.style.display = (sourceType === '群聊') ? 'inline-block' : 'none';
+    // 群公告仅群聊显示
+    var btnGroupAnn = document.getElementById('btnGroupAnnounces');
+    if (btnGroupAnn) btnGroupAnn.style.display = (sourceType === '群聊') ? 'inline-block' : 'none';
+}
+
+// ==================== 群公告 ====================
+var groupAnnounceCursor = '';
+function showGroupAnnounces() {
+    var botId = getCurrentBotId();
+    var targetId = currentSession ? currentSession.target_id : '';
+    if (!botId || !targetId) {
+        alert('请先选择机器人和群聊会话');
+        return;
+    }
+    var modal = document.getElementById('groupAnnounceModal');
+    var body = document.getElementById('groupAnnounceBody');
+    modal.style.display = 'flex';
+    groupAnnounceCursor = '';
+    body.innerHTML = '<div class="text-muted" style="text-align:center;padding:24px 0;">加载中...</div>';
+    loadGroupAnnounces(botId, targetId, '', true);
+}
+
+function closeGroupAnnounces() {
+    var modal = document.getElementById('groupAnnounceModal');
+    if (modal) modal.style.display = 'none';
+}
+
+function loadGroupAnnounces(botId, targetId, cursor, replace) {
+    var body = document.getElementById('groupAnnounceBody');
+    apiCall('api.php', {
+        action: 'group_announces',
+        appid: botId,
+        group_openid: targetId,
+        cursor: cursor || '',
+        limit: 10
+    }, function (res) {
+        if (!res.success) {
+            if (replace) {
+                body.innerHTML = '<div class="text-muted" style="text-align:center;padding:24px 0;">' +
+                    escapeHtml(res.message || '获取群公告失败') + '</div>';
+            } else {
+                alert(res.message || '获取群公告失败');
+            }
+            return;
+        }
+        var data = res.data || {};
+        var list = data.announces || [];
+        var html = '';
+        if (replace) {
+            if (!list.length) {
+                body.innerHTML = '<div class="text-muted" style="text-align:center;padding:24px 0;">这个群还没有公告</div>';
+                return;
+            }
+            html = '<div id="groupAnnounceList"></div>';
+        }
+        var listEl = document.getElementById('groupAnnounceList');
+        var items = list.map(function (a) {
+            var imgs = '';
+            if (Array.isArray(a.images) && a.images.length) {
+                imgs = '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">' +
+                    a.images.map(function (u) {
+                        return '<img src="' + escapeHtml(u) + '" alt="" style="max-width:120px;max-height:120px;border-radius:6px;object-fit:cover;" onerror="this.style.display=\'none\'">';
+                    }).join('') + '</div>';
+            }
+            var meta = [];
+            if (a.publisher_name) meta.push(escapeHtml(a.publisher_name));
+            if (a.publish_time) meta.push(escapeHtml(String(a.publish_time).replace('T', ' ').replace(/\+\d{2}:\d{2}$/, '')));
+            if (a.read_count !== undefined) meta.push('已读 ' + escapeHtml(String(a.read_count)));
+            return '<div class="qa-item" style="padding:12px 0;border-bottom:1px solid var(--border,#e7ebf0);">' +
+                (a.pinned ? '<span class="badge badge-warning" style="margin-right:6px;">置顶</span>' : '') +
+                (a.type === 'thumbnail' ? '<span class="badge badge-info" style="margin-right:6px;">图文</span>' : '') +
+                '<div style="white-space:pre-wrap;word-break:break-word;line-height:1.65;font-size:13.5px;">' + escapeHtml(a.content || '') + '</div>' +
+                imgs +
+                (meta.length ? '<div class="text-muted" style="font-size:12px;margin-top:8px;">' + meta.join(' · ') + '</div>' : '') +
+                '</div>';
+        }).join('');
+        if (replace) {
+            body.innerHTML = html + (items || '<div class="text-muted" style="text-align:center;padding:24px 0;">暂无公告</div>');
+        } else if (listEl) {
+            listEl.insertAdjacentHTML('beforeend', items);
+        }
+        groupAnnounceCursor = data.next_cursor || '';
+        var oldMore = document.getElementById('groupAnnounceMore');
+        if (oldMore) oldMore.remove();
+        if (groupAnnounceCursor) {
+            var more = document.createElement('div');
+            more.id = 'groupAnnounceMore';
+            more.style.textAlign = 'center';
+            more.style.padding = '12px 0 4px';
+            more.innerHTML = '<button class="btn btn-outline btn-sm">加载更多</button>';
+            more.querySelector('button').addEventListener('click', function () {
+                loadGroupAnnounces(botId, targetId, groupAnnounceCursor, false);
+            });
+            body.appendChild(more);
+        }
+    });
 }
 
 // ==================== 刷新群信息（群名称等） ====================
@@ -5905,6 +6003,19 @@ document.getElementById('filePreviewModal').addEventListener('click', function(e
     if (e.target === this) closeFilePreviewModal();
 });
 </script>
+
+<!-- ==================== 群公告模态框 ==================== -->
+<div class="modal-overlay" id="groupAnnounceModal" style="display:none;">
+  <div class="modal" style="max-width:680px; width:92%; max-height:82vh;">
+    <div class="modal-header">
+      <h3>群公告</h3>
+      <button class="modal-close" onclick="closeGroupAnnounces()" aria-label="关闭">&times;</button>
+    </div>
+    <div class="modal-body" id="groupAnnounceBody" style="min-height:120px;">
+      <div class="text-muted" style="text-align:center; padding:24px 0;">加载中...</div>
+    </div>
+  </div>
+</div>
 
 <!-- ==================== 媒体查看器模态框 ==================== -->
 <div class="chat-media-viewer" id="chatMediaViewer" onclick="if(event.target===this)closeMediaViewer()">
