@@ -535,6 +535,182 @@ function extractQuoteAttachments($el) {
 }
 
 /**
+ * 解析 QQ 多级引用消息的结构化文本：
+ *   === 消息 1 ===
+ *   [消息内容] 你在回的那句话
+ *   [消息类型] 引用消息
+ *   [关联消息]
+ *   --- 第1条 ---
+ *       [消息内容] 更深一层被引用的内容
+ *       [消息类型] 引用消息
+ *       [附件1] 类型:动图 文件名:xxx 尺寸:240x240 大小:10.0KB URL:https://...
+ * 返回节点数组；不是该格式时返回 null。
+ */
+function parseQuoteStructuredText($text) {
+    $text = str_replace(["\r\n", "\r"], "\n", (string)$text);
+    if ($text === '' || strpos($text, '[消息内容]') === false) return null;
+
+    $nodes = [];
+    $idx = -1;
+    $childIdx = null;
+    $inChildren = false;
+    $lastField = '';
+
+    $ensureNode = function () use (&$nodes, &$idx) {
+        if ($idx < 0) {
+            $nodes[] = ['content' => '', 'message_type' => '', 'attachments' => [], 'children' => []];
+            $idx = count($nodes) - 1;
+        }
+    };
+
+    foreach (explode("\n", $text) as $rawLine) {
+        $line = trim($rawLine);
+        if ($line === '') continue;
+
+        // 新的顶层消息块
+        if (preg_match('/^=+\s*消息\s*\d+\s*=+$/u', $line)) {
+            $nodes[] = ['content' => '', 'message_type' => '', 'attachments' => [], 'children' => []];
+            $idx = count($nodes) - 1;
+            $inChildren = false;
+            $childIdx = null;
+            $lastField = '';
+            continue;
+        }
+        // 关联消息（更深一层引用）开始
+        if (preg_match('/^-+\s*第\s*\d+\s*条\s*-+$/u', $line)) {
+            $ensureNode();
+            $nodes[$idx]['children'][] = ['content' => '', 'message_type' => '', 'attachments' => [], 'children' => []];
+            $childIdx = count($nodes[$idx]['children']) - 1;
+            $inChildren = true;
+            $lastField = '';
+            continue;
+        }
+        // 附件行
+        if (strpos($line, '[附件') === 0) {
+            $att = parseQuoteAttachmentLine($line);
+            if ($att !== null) {
+                $ensureNode();
+                if ($inChildren && $childIdx !== null) {
+                    $nodes[$idx]['children'][$childIdx]['attachments'][] = $att;
+                } else {
+                    $nodes[$idx]['attachments'][] = $att;
+                }
+            }
+            $lastField = '';
+            continue;
+        }
+        if (strpos($line, '[消息内容]') === 0) {
+            $ensureNode();
+            $val = trim(substr($line, strlen('[消息内容]')));
+            if ($inChildren && $childIdx !== null) {
+                $nodes[$idx]['children'][$childIdx]['content'] = $val;
+                $lastField = 'child';
+            } else {
+                $nodes[$idx]['content'] = $val;
+                $lastField = 'node';
+            }
+            continue;
+        }
+        if (strpos($line, '[消息类型]') === 0) {
+            $ensureNode();
+            $val = trim(substr($line, strlen('[消息类型]')));
+            if ($inChildren && $childIdx !== null) {
+                $nodes[$idx]['children'][$childIdx]['message_type'] = $val;
+            } else {
+                $nodes[$idx]['message_type'] = $val;
+            }
+            $lastField = '';
+            continue;
+        }
+        if (strpos($line, '[关联消息]') === 0) {
+            $inChildren = true;
+            $lastField = '';
+            continue;
+        }
+        // 其它 [xxx] 标记（如 [时间]）忽略
+        if (preg_match('/^\[[^\]]+\]/u', $line)) {
+            $lastField = '';
+            continue;
+        }
+        // 多行内容续行
+        if ($lastField === 'child' && $inChildren && $childIdx !== null) {
+            $nodes[$idx]['children'][$childIdx]['content'] = trim($nodes[$idx]['children'][$childIdx]['content'] . "\n" . $line);
+        } elseif ($lastField === 'node') {
+            $nodes[$idx]['content'] = trim($nodes[$idx]['content'] . "\n" . $line);
+        }
+    }
+
+    // 清理空节点 + 限制层级体量（防止异常数据撑爆页面）
+    $cleanNode = function ($node, $depth) use (&$cleanNode) {
+        if (!is_array($node)) return null;
+        $children = [];
+        if ($depth < 5 && !empty($node['children']) && is_array($node['children'])) {
+            foreach (array_slice($node['children'], 0, 10) as $c) {
+                $cc = $cleanNode($c, $depth + 1);
+                if ($cc !== null) $children[] = $cc;
+            }
+        }
+        $atts = [];
+        if (!empty($node['attachments']) && is_array($node['attachments'])) {
+            $atts = array_slice($node['attachments'], 0, 5);
+        }
+        $content = isset($node['content']) ? trim((string)$node['content']) : '';
+        if (mb_strlen($content) > 1000) $content = mb_substr($content, 0, 1000) . '…';
+        if ($content === '' && empty($atts) && empty($children)) return null;
+        return [
+            'content'      => $content,
+            'message_type' => (string)($node['message_type'] ?? ''),
+            'attachments'  => $atts,
+            'children'     => $children,
+        ];
+    };
+    $out = [];
+    foreach ($nodes as $node) {
+        $c = $cleanNode($node, 0);
+        if ($c !== null) $out[] = $c;
+    }
+    return empty($out) ? null : $out;
+}
+
+/**
+ * 解析 [附件1] 类型:动图 文件名:xxx 尺寸:240x240 大小:10.0KB URL:https://... 行
+ */
+function parseQuoteAttachmentLine($line) {
+    if (!preg_match('/^\[附件\d+\]\s*(.*)$/u', $line, $m)) return null;
+    $rest = $m[1];
+    $type = '';
+    $name = '';
+    $url = '';
+    $size = '';
+    $dimension = '';
+    if (preg_match('/类型\s*[:：]\s*([^\s]+)/u', $rest, $t)) $type = trim($t[1]);
+    if (preg_match('/URL\s*[:：]\s*(\S+)/iu', $rest, $u)) $url = trim($u[1]);
+    if (preg_match('/文件名\s*[:：]\s*(.+?)(?=\s+(?:尺寸|大小|URL)\s*[:：]|$)/us', $rest, $f)) $name = trim($f[1]);
+    if (preg_match('/大小\s*[:：]\s*([^\s]+)/u', $rest, $s2)) $size = trim($s2[1]);
+    if (preg_match('/尺寸\s*[:：]\s*([^\s]+)/u', $rest, $d2)) $dimension = trim($d2[1]);
+
+    $lower = mb_strtolower($type, 'UTF-8');
+    $attType = 'file';
+    if (in_array($lower, ['图片', '动图', '表情', 'image', 'gif', 'face'], true)) {
+        $attType = 'image';
+    } elseif (in_array($lower, ['视频', 'video'], true)) {
+        $attType = 'video';
+    } elseif (in_array($lower, ['语音', 'audio', 'voice'], true)) {
+        $attType = 'voice';
+    }
+    if ($name === '' && $attType === 'image') $name = '图片';
+    if ($type === '' && $name === '' && $url === '') return null;
+    return [
+        'type'         => $attType,
+        'content_type' => $type,
+        'filename'     => $name,
+        'url'          => $url,
+        'size'         => $size,
+        'dimension'    => $dimension,
+    ];
+}
+
+/**
  * 从原始事件数据解析引用(回复)消息信息 (message_type=103)
  * 事件结构 (GROUP_MESSAGE_CREATE 实测):
  *   d.message_scene.ext[]: "ref_msg_idx=REFIDX_xxx" (被引用消息), "msg_idx=REFIDX_yyy" (本条)
@@ -601,9 +777,36 @@ function parseQuoteInfo($rawData) {
             }
         }
     }
+    // 多级引用事件里 msg_elements 可能只有一个带结构化文本的元素，且不带 msg_idx；
+    // 此时按唯一元素/首个无 msg_idx 元素取引用内容，否则引用块只剩占位文字。
+    if ($el === null && !empty($elements)) {
+        foreach ($elements as $e) {
+            if (is_array($e) && (($e['msg_idx'] ?? '') === '')) {
+                $el = $e;
+                break;
+            }
+        }
+        if ($el === null && count($elements) === 1 && is_array($elements[0])) {
+            $el = $elements[0];
+        }
+    }
     $elType  = $el ? intval($el['message_type'] ?? -1) : -1;
     $content = $el ? trim((string)($el['content'] ?? '')) : '';
     $atts    = extractQuoteAttachments($el);
+
+    // 多级引用：把 QQ 的 "=== 消息 1 ===" 结构化文本拆成嵌套节点
+    $quoteType = '';
+    $nested = [];
+    $structured = parseQuoteStructuredText($content);
+    if ($structured !== null) {
+        $first = $structured[0];
+        if (($first['content'] ?? '') !== '') $content = $first['content'];
+        $quoteType = (string)($first['message_type'] ?? '');
+        if (!empty($first['attachments'])) {
+            $atts = array_merge($atts, $first['attachments']);
+        }
+        $nested = array_merge($first['children'] ?? [], array_slice($structured, 1));
+    }
 
     // 4) 引用文案: 媒体引用用类型占位, 其余按元素类型给占位
     if ($content === '' && !empty($atts)) {
@@ -618,7 +821,7 @@ function parseQuoteInfo($rawData) {
                       3 => '[引用Ark卡片]', 4 => '[引用Embed卡片]', 5 => '[引用媒体消息]'];
         $content = $typeNames[$elType] ?? '[引用消息]';
     }
-    if (mb_strlen($content) > 500) {
+    if ($structured === null && mb_strlen($content) > 500) {
         $content = mb_substr($content, 0, 500) . '…';
     }
 
@@ -629,7 +832,9 @@ function parseQuoteInfo($rawData) {
             'ref_idx'      => $refIdx,
             'message_type' => $elType,
             'content'      => $content,
-            'attachments'  => $atts
+            'attachments'  => $atts,
+            'quote_type'   => $quoteType,
+            'nested'       => $nested,
         ]
     ];
 }

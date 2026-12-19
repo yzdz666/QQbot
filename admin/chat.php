@@ -6,6 +6,9 @@
  */
 $pageTitle = '聊天记录';
 require_once('header.php');
+?>
+<link rel="stylesheet" href="assets/highlight/github-dark.min.css">
+<?php
 
 // 获取机器人列表
 $bots = getBots();
@@ -851,6 +854,34 @@ if (!empty($bots)) {
 .chat-msg.sent .chat-msg-quote-file {
     background: rgba(255,255,255,0.12);
 }
+/* 多级引用（QQ msg_elements 结构化文本） */
+.chat-quote-node { position: relative; }
+.chat-quote-node.is-nested {
+    margin-top: 5px;
+    padding: 5px 0 0 9px;
+    border-left: 2px solid rgba(0,0,0,0.12);
+}
+.chat-msg.sent .chat-quote-node.is-nested { border-left-color: rgba(255,255,255,0.25); }
+.chat-quote-head { display: flex; align-items: center; gap: 6px; margin-bottom: 2px; }
+.chat-quote-label { font-weight: 600; font-size: 11.5px; opacity: .85; }
+.chat-quote-depth { font-size: 10px; opacity: .55; }
+.chat-quote-text {
+    white-space: normal;
+    word-break: break-word;
+    line-height: 1.55;
+    font-size: 12.5px;
+    color: inherit;
+}
+.chat-quote-more { font-size: 11px; opacity: .6; margin-top: 3px; }
+.chat-quote-face {
+    display: inline-block;
+    font-size: 11px;
+    padding: 0 4px;
+    border-radius: 3px;
+    background: rgba(0,0,0,0.06);
+    vertical-align: 1px;
+}
+.chat-msg.sent .chat-quote-face { background: rgba(255,255,255,0.16); }
 
 /* Markdown内容 */
 .chat-md-content {
@@ -885,6 +916,90 @@ if (!empty($bots)) {
 }
 .chat-msg.sent .chat-md-content pre {
     background: rgba(255,255,255,0.15);
+}
+/* Markdown 代码块：语言标签 + 复制按钮 + 深色高亮 */
+.chat-md-code {
+    margin: 8px 0;
+    border-radius: 6px;
+    overflow: hidden;
+    background: #0d1117;
+    border: 1px solid rgba(255,255,255,0.08);
+}
+.chat-md-code-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 5px 10px;
+    background: rgba(255,255,255,0.06);
+    color: #8b949e;
+    font-size: 11px;
+    line-height: 1.4;
+}
+.chat-md-code-lang { font-family: 'SF Mono', Consolas, monospace; text-transform: lowercase; }
+.chat-md-copy {
+    background: transparent;
+    border: 1px solid rgba(255,255,255,0.18);
+    color: #c9d1d9;
+    border-radius: 4px;
+    font-size: 11px;
+    padding: 1px 8px;
+    cursor: pointer;
+    line-height: 1.5;
+}
+.chat-md-copy:hover { background: rgba(255,255,255,0.1); }
+.chat-md-code pre {
+    margin: 0;
+    padding: 10px 12px;
+    background: transparent;
+    border-radius: 0;
+    overflow-x: auto;
+}
+.chat-md-code pre code {
+    display: block;
+    background: transparent !important;
+    padding: 0 !important;
+    color: #e6edf3;
+    font-size: 12px;
+    line-height: 1.55;
+    font-family: 'SF Mono', Consolas, 'Courier New', monospace;
+    white-space: pre;
+    border-radius: 0;
+}
+.chat-md-code .hljs { background: transparent !important; padding: 0 !important; }
+/* 类 LaTeX（QQ 彩色文字 / 旋转字 / 分式） */
+.chat-md-latex {
+    display: inline-block;
+    vertical-align: middle;
+    line-height: 1.45;
+    padding: 0 1px;
+}
+.chat-md-latex-block {
+    display: block;
+    text-align: center;
+    margin: 6px 0;
+    padding: 4px 0;
+}
+.chat-md-latex sup, .chat-md-latex sub { font-size: 0.72em; line-height: 0; }
+.qq-latex-frac {
+    display: inline-flex;
+    flex-direction: column;
+    align-items: center;
+    vertical-align: middle;
+    margin: 0 2px;
+    font-size: 0.9em;
+    line-height: 1.1;
+}
+.qq-latex-frac > span:first-child {
+    border-bottom: 1px solid currentColor;
+    padding: 0 2px;
+}
+.qq-latex-frac > span:last-child { padding: 0 2px; }
+.qq-latex-sqrt {
+    display: inline-block;
+    border-top: 1px solid currentColor;
+    padding: 0 2px 0 1px;
+    margin-left: 1px;
+    line-height: 1.2;
 }
 .chat-md-content strong { font-weight: 600; }
 .chat-md-content a { color: inherit; text-decoration: underline; }
@@ -3197,7 +3312,9 @@ function buildMsgHtml(m, botId) {
     // 存量数据兜底: 早期入库的 QQ markdown 消息被记为"文字", 检测到强 MD 特征时按 MD 渲染
     // (强特征: 图片语法 ![alt](url / QQ内联按钮 ](mqqapi: , 普通聊天文本几乎不会出现, 误判率极低)
     if ((contentType === 'text' || contentType === '文字') && typeof m.content === 'string'
-        && /!\[[^\]\n]*\]\s*\(|\]\(mqqapi:/i.test(m.content)) {
+        && (/!\[[^\]\n]*\]\s*\(|\]\(mqqapi:/i.test(m.content)
+            || /\$[^$\n]*(?:\\textcolor|\\rotatebox|\\color|\\quad|\\frac|\\sqrt)/.test(m.content)
+            || /```[\s\S]*?```/.test(m.content))) {
         contentType = 'md';
     }
     // 统一类型映射为中文标签
@@ -3220,30 +3337,11 @@ function buildMsgHtml(m, botId) {
     if (contentType.indexOf('引用') === 0) typeCls = 'type-quote';
     // 引用消息（回复他人）：类型徽章显示“引用”，并在气泡前渲染被引用内容块（含媒体缩略图）
     var quoteHtml = '';
-    if (m.quote && (m.quote.content || (m.quote.attachments && m.quote.attachments.length))) {
+    if (m.quote && (m.quote.content || (m.quote.attachments && m.quote.attachments.length) || (m.quote.nested && m.quote.nested.length))) {
         typeLabel = '引用';
         typeCls = 'type-quote';
-        quoteHtml = '<div class="chat-msg-quote" title="点击引用这条消息" onclick="quoteMsg(this)">';
-        quoteHtml += '<div class="chat-msg-quote-sender">引用消息</div>';
-        if (m.quote.content) {
-            quoteHtml += '<div class="chat-msg-quote-content" title="' + escapeAttr(m.quote.content) + '">' + escapeHtml(m.quote.content) + '</div>';
-        }
-        // 被引用消息的媒体缩略预览（图片看大图，视频/语音/文件用图标标签）
-        var qAtts = (m.quote.attachments || []).filter(function(a) { return a && a.url; });
-        if (qAtts.length) {
-            quoteHtml += '<div class="chat-msg-quote-thumbs">';
-            qAtts.forEach(function(a) {
-                if (a.type === 'image') {
-                    quoteHtml += '<img class="chat-msg-quote-thumb" src="' + escapeAttr(a.url) + '" onclick="event.stopPropagation();openMediaViewer(\'image\',\'' + escapeAttr(a.url) + '\')" onerror="this.style.display=\'none\'" referrerpolicy="no-referrer">';
-                } else {
-                    var qIcon = a.type === 'video' ? '&#127909;' : (a.type === 'voice' ? '&#127925;' : '&#128206;');
-                    var qName = a.filename || (a.type === 'video' ? '视频' : (a.type === 'voice' ? '语音' : '文件'));
-                    quoteHtml += '<span class="chat-msg-quote-file">' + qIcon + ' ' + escapeHtml(qName) + '</span>';
-                }
-            });
-            quoteHtml += '</div>';
-        }
-        quoteHtml += '</div>';
+        quoteHtml = '<div class="chat-msg-quote" title="点击引用这条消息" onclick="quoteMsg(this)">' +
+            renderQuoteNode(m.quote, 0) + '</div>';
     }
     html += '<div class="chat-msg-type ' + typeCls + '">' + escapeHtml(typeLabel) + '</div>';
     if (quoteHtml) html += quoteHtml;
@@ -3481,6 +3579,7 @@ function buildMsgHtml(m, botId) {
             // 普通文本（处理@提及）
             var processedContent = escapeHtml(content);
             processedContent = replaceAtMentions(processedContent);
+            processedContent = processedContent.replace(/&lt;faceType=\d+[^&]*&gt;/gi, '<span class="chat-quote-face">[表情]</span>');
             html += '<div class="chat-msg-bubble">' + processedContent + '</div>';
         }
     }
@@ -3679,22 +3778,324 @@ function replaceAtMentions(escapedHtml) {
 //       图片![alt](url)(含QQ尺寸参数 #30px #30px, 点击看大图, 失败占位)/
 //       链接(http正常跳转; mqqapi://等伪协议渲染为按钮chip+点击提示)/
 //       有无序列表/分割线/@提及(<qqbot-at-user>、<@id>、[@昵称]三种形态)
+// ==================== 多级引用消息渲染 ====================
+// QQ 用 <faceType=...> 表示表情，后台没有表情包资源，统一渲染成 [表情] 标签
+function formatQuoteFaceText(text) {
+    var s = String(text == null ? '' : text);
+    s = s.replace(/<faceType=\d+[^>]*>/gi, '\u0001FACE\u0001');
+    s = s.replace(/<@([0-9A-Fa-f]{16,})>/g, function (m, id) {
+        var nick = '';
+        try { nick = getMentionDisplay(id); } catch (e) {}
+        return '@' + (nick || id);
+    });
+    s = escapeHtml(s);
+    s = s.replace(/\u0001FACE\u0001/g, '<span class="chat-quote-face">[表情]</span>');
+    return s.replace(/\r?\n/g, '<br>');
+}
+
+function renderQuoteNode(q, depth) {
+    depth = depth || 0;
+    if (!q) return '';
+    var content = String(q.content || '');
+    var atts = (q.attachments || []).filter(function (a) { return a && (a.url || a.filename); });
+    var children = q.nested || q.children || [];
+    var label = depth === 0 ? (q.quote_type || '引用消息') : (q.message_type || '引用消息');
+    var html = '<div class="chat-quote-node' + (depth > 0 ? ' is-nested' : '') + '">';
+    html += '<div class="chat-quote-head">' +
+        '<span class="chat-quote-label">' + escapeHtml(label) + '</span>' +
+        (depth > 0 ? '<span class="chat-quote-depth">第 ' + (depth + 1) + ' 层</span>' : '') +
+        '</div>';
+    if (content) {
+        html += '<div class="chat-quote-text">' + formatQuoteFaceText(content) + '</div>';
+    }
+    if (atts.length) {
+        html += '<div class="chat-msg-quote-thumbs">';
+        atts.slice(0, 5).forEach(function (a) {
+            var u = String(a.url || '');
+            if (!/^https?:\/\//i.test(u)) {
+                html += '<span class="chat-msg-quote-file">' + escapeHtml(a.filename || a.content_type || '附件') + '</span>';
+                return;
+            }
+            if (a.type === 'image') {
+                var tip = a.content_type || '图片';
+                html += '<img class="chat-msg-quote-thumb" src="' + escapeAttr(u) + '" title="' + escapeAttr(tip) + '"' +
+                    ' onclick="event.stopPropagation();openMediaViewer(\'image\',\'' + escapeAttr(u) + '\')"' +
+                    ' onerror="this.style.display=\'none\'" referrerpolicy="no-referrer">';
+            } else {
+                var icon = a.type === 'video' ? '&#127909;' : (a.type === 'voice' ? '&#127925;' : '&#128206;');
+                var nm = a.filename || (a.type === 'video' ? '视频' : (a.type === 'voice' ? '语音' : '文件'));
+                html += '<span class="chat-msg-quote-file">' + icon + ' ' + escapeHtml(nm) + '</span>';
+            }
+        });
+        html += '</div>';
+    }
+    if (children.length) {
+        if (depth >= 5) {
+            html += '<div class="chat-quote-more">… 还有更深层引用</div>';
+        } else {
+            children.slice(0, 10).forEach(function (c) {
+                html += renderQuoteNode(c, depth + 1);
+            });
+        }
+    }
+    html += '</div>';
+    return html;
+}
+
+// ==================== 类 LaTeX（QQ 彩色文字 / 旋转字）渲染 ====================
+function qqLatexEsc(s) {
+    return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function qqLatexColor(c) {
+    c = String(c == null ? '' : c).trim();
+    if (/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(c)) return c;
+    if (/^[a-zA-Z]{3,20}$/.test(c)) return c;
+    return '';
+}
+
+function qqLatexAngle(d) {
+    d = String(d == null ? '' : d).trim();
+    if (!/^-?\d+(?:\.\d+)?$/.test(d)) return null;
+    var n = parseFloat(d);
+    if (!isFinite(n)) return null;
+    n = n % 360;
+    if (n > 180) n -= 360;
+    if (n < -180) n += 360;
+    return Math.round(n * 100) / 100;
+}
+
+function qqLatexRawArg(src, st) {
+    var n = src.length;
+    while (st.i < n && /\s/.test(src.charAt(st.i))) st.i++;
+    if (src.charAt(st.i) === '{') {
+        st.i++;
+        var depth = 1, start = st.i;
+        while (st.i < n) {
+            var ch = src.charAt(st.i);
+            if (ch === '\\') { st.i += 2; continue; }
+            if (ch === '{') depth++;
+            else if (ch === '}') {
+                depth--;
+                if (depth === 0) {
+                    var raw = src.slice(start, st.i);
+                    st.i++;
+                    return raw;
+                }
+            }
+            st.i++;
+        }
+        return src.slice(start);
+    }
+    if (st.i < n) {
+        if (src.charAt(st.i) === '\\' && st.i + 1 < n) {
+            var two = src.slice(st.i, st.i + 2);
+            st.i += 2;
+            return two;
+        }
+        var one = src.charAt(st.i);
+        st.i++;
+        return one;
+    }
+    return '';
+}
+
+// 参数按完整 LaTeX 解析
+function qqLatexArg(src, st) {
+    var raw = qqLatexRawArg(src, st);
+    return qqLatexNodes(raw, { i: 0 }, false);
+}
+
+function qqLatexNodes(src, st, stopBrace) {
+    var out = '';
+    var n = src.length;
+    while (st.i < n) {
+        var ch = src.charAt(st.i);
+        if (ch === '}') {
+            st.i++;
+            if (stopBrace) return out;
+            out += '}';
+            continue;
+        }
+        if (ch === '{') {
+            st.i++;
+            out += qqLatexNodes(src, st, true);
+            continue;
+        }
+        if (ch === '^' || ch === '_') {
+            st.i++;
+            var sup = qqLatexArg(src, st);
+            out += (ch === '^' ? '<sup>' : '<sub>') + sup + (ch === '^' ? '</sup>' : '</sub>');
+            continue;
+        }
+        if (ch === '~') { st.i++; out += '&nbsp;'; continue; }
+        if (ch === '\n') { st.i++; out += '<br>'; continue; }
+        if (ch !== '\\') {
+            var start = st.i;
+            while (st.i < n && '\\{}^_\n~'.indexOf(src.charAt(st.i)) === -1) st.i++;
+            out += qqLatexEsc(src.slice(start, st.i));
+            continue;
+        }
+        // 反斜杠命令
+        st.i++;
+        if (st.i >= n) { out += '\\'; break; }
+        var c1 = src.charAt(st.i);
+        if (!/[a-zA-Z]/.test(c1)) {
+            st.i++;
+            if (c1 === '\\') out += '<br>';
+            else if (c1 === ',' || c1 === ':' || c1 === ';' || c1 === ' ') {
+                var w = c1 === ',' ? '0.167em' : (c1 === ':' ? '0.222em' : (c1 === ';' ? '0.278em' : '0.333em'));
+                out += '<span style="display:inline-block;width:' + w + '"></span>';
+            } else if (c1 === '!') {
+                out += '<span style="display:inline-block;width:0"></span>';
+            } else {
+                out += qqLatexEsc(c1);
+            }
+            continue;
+        }
+        var cmdStart = st.i;
+        while (st.i < n && /[a-zA-Z]/.test(src.charAt(st.i))) st.i++;
+        var cmd = src.slice(cmdStart, st.i);
+        // 吃掉命令后的空格（LaTeX 规则）
+        while (st.i < n && src.charAt(st.i) === ' ') st.i++;
+
+        if (cmd === 'quad') { out += '<span style="display:inline-block;width:1em"></span>'; continue; }
+        if (cmd === 'qquad') { out += '<span style="display:inline-block;width:2em"></span>'; continue; }
+        if (cmd === 'hspace' || cmd === 'kern' || cmd === 'mkern') {
+            var gap = qqLatexRawArg(src, st);
+            var gw = '0.5em';
+            if (/^-?\d+(?:\.\d+)?(?:em|ex|px|pt|mu)$/.test(gap.trim())) gw = gap.trim().replace('mu', 'em');
+            out += '<span style="display:inline-block;width:' + gw + '"></span>';
+            continue;
+        }
+
+        if (cmd === 'textcolor' || cmd === 'colorbox') {
+            var colRaw = qqLatexRawArg(src, st);
+            var body = qqLatexArg(src, st);
+            var col = qqLatexColor(colRaw);
+            out += col ? '<span style="color:' + col + '">' + body + '</span>' : body;
+            continue;
+        }
+        if (cmd === 'color') {
+            var colRaw2 = qqLatexRawArg(src, st);
+            var col2 = qqLatexColor(colRaw2);
+            var rest = qqLatexNodes(src, st, stopBrace);
+            out += col2 ? '<span style="color:' + col2 + '">' + rest + '</span>' : rest;
+            return out;
+        }
+        if (cmd === 'rotatebox') {
+            if (src.charAt(st.i) === '[') {
+                var closeBr = src.indexOf(']', st.i);
+                if (closeBr !== -1) st.i = closeBr + 1;
+            }
+            var degRaw = qqLatexRawArg(src, st);
+            var rBody = qqLatexArg(src, st);
+            var deg = qqLatexAngle(degRaw);
+            if (deg === null) deg = 0;
+            out += '<span style="display:inline-block;transform:rotate(' + deg + 'deg);transform-origin:center center;line-height:1.1;margin:0 1px;">' + rBody + '</span>';
+            continue;
+        }
+        if (cmd === 'frac' || cmd === 'dfrac' || cmd === 'tfrac') {
+            var num = qqLatexArg(src, st);
+            var den = qqLatexArg(src, st);
+            out += '<span class="qq-latex-frac"><span>' + num + '</span><span>' + den + '</span></span>';
+            continue;
+        }
+        if (cmd === 'sqrt' && src.charAt(st.i) === '[') {
+            var closeSq = src.indexOf(']', st.i);
+            if (closeSq !== -1) st.i = closeSq + 1;
+        }
+        if (cmd === 'sqrt') {
+            var sqBody = qqLatexArg(src, st);
+            out += '<span style="display:inline-block;">√<span class="qq-latex-sqrt">' + sqBody + '</span></span>';
+            continue;
+        }
+        if (cmd === 'text' || cmd === 'textrm' || cmd === 'mbox' || cmd === 'mathrm' || cmd === 'operatorname' || cmd === 'textnormal') {
+            var tBody = qqLatexArg(src, st);
+            out += (cmd === 'operatorname' ? '<span style="font-style:normal;">' + tBody + '</span>' : tBody);
+            continue;
+        }
+        if (cmd === 'textbf' || cmd === 'mathbf' || cmd === 'bm' || cmd === 'boldsymbol') {
+            out += '<b>' + qqLatexArg(src, st) + '</b>';
+            continue;
+        }
+        if (cmd === 'textit' || cmd === 'mathit' || cmd === 'emph') {
+            out += '<i>' + qqLatexArg(src, st) + '</i>';
+            continue;
+        }
+        if (cmd === 'underline') {
+            out += '<u>' + qqLatexArg(src, st) + '</u>';
+            continue;
+        }
+        if (cmd === 'boxed') {
+            out += '<span style="border:1px solid currentColor;border-radius:3px;padding:0 3px;">' + qqLatexArg(src, st) + '</span>';
+            continue;
+        }
+        if (cmd === 'left' || cmd === 'right' || cmd === 'big' || cmd === 'Big' || cmd === 'bigg' || cmd === 'Bigg' ||
+            cmd === 'displaystyle' || cmd === 'textstyle' || cmd === 'scriptstyle' || cmd === 'limits' || cmd === 'nolimits') {
+            continue;
+        }
+        if (cmd === 'not') {
+            out += '<span style="position:relative;display:inline-block;">' + qqLatexArg(src, st) + '<span style="position:absolute;left:0;right:0;top:50%;border-top:1px solid currentColor;"></span></span>';
+            continue;
+        }
+        if (/^(?:hspace|vspace)$/.test(cmd)) { continue; }
+        // 未知命令：原样显示，避免吞字
+        out += qqLatexEsc('\\' + cmd);
+        if (src.charAt(st.i) === '{') {
+            out += '<span>' + qqLatexArg(src, st) + '</span>';
+        }
+    }
+    return out;
+}
+
+function renderQQLatex(expr) {
+    return qqLatexNodes(String(expr == null ? '' : expr), { i: 0 }, false);
+}
+
+// ==================== Markdown 渲染 ====================
 function renderMarkdown(md) {
     if (!md) return '';
-    var html = escapeHtml(md);
-
-    // 0. 保护代码内容(块/行内), 占位符统一在末尾还原
+    var html = escapeHtml(String(md));
     var codeStore = [];
-    html = html.replace(/```(\w*)\n?([\s\S]*?)```/g, function(match, lang, code) {
-        codeStore.push('<pre><code>' + code.replace(/\n$/, '') + '</code></pre>');
+    var mathStore = [];
+
+    // 0. 围栏代码块（先保护，避免内部内容被后续规则破坏）
+    html = html.replace(/```([A-Za-z0-9_+#.\-]*)[ \t]*\n?([\s\S]*?)```/g, function(match, lang, code) {
+        var cleanLang = String(lang || '').toLowerCase().replace(/[^a-z0-9_+#.\-]/g, '');
+        var codeHtml = String(code).replace(/\n$/, '');
+        codeStore.push(
+            '<div class="chat-md-code">' +
+                '<div class="chat-md-code-head">' +
+                    '<span class="chat-md-code-lang">' + escapeHtml(cleanLang || 'code') + '</span>' +
+                    '<button type="button" class="chat-md-copy" onclick="copyMdCode(this)">复制</button>' +
+                '</div>' +
+                '<pre><code' + (cleanLang ? ' class="language-' + cleanLang + '"' : '') + '>' + codeHtml + '</code></pre>' +
+            '</div>'
+        );
         return '\uE000C' + (codeStore.length - 1) + '\uE000';
     });
+
+    // 0.1 行内代码
     html = html.replace(/`([^`\n]+)`/g, function(match, code) {
         codeStore.push('<code>' + code + '</code>');
         return '\uE000C' + (codeStore.length - 1) + '\uE000';
     });
 
+    // 0.2 类 LaTeX 公式：$$...$$ 块级；$...$ 行内（仅含反斜杠命令或上下标时按公式渲染）
+    html = html.replace(/\$\$([\s\S]+?)\$\$/g, function(match, expr) {
+        mathStore.push('<span class="chat-md-latex-block">' + renderQQLatex(expr) + '</span>');
+        return '\uE001M' + (mathStore.length - 1) + '\uE001';
+    });
+    html = html.replace(/(^|[^\\])\$([^\n$]+?)\$/g, function(match, pre, expr) {
+        if (!/(\\[a-zA-Z]+|[\^_]\{)/.test(expr)) return match;
+        mathStore.push('<span class="chat-md-latex">' + renderQQLatex(expr) + '</span>');
+        return pre + '\uE001M' + (mathStore.length - 1) + '\uE001';
+    });
+
     // 标题
+    html = html.replace(/^#### (.+)$/gm, '<h4>$1</h4>');
     html = html.replace(/^### (.+)$/gm, '<h3>$1</h3>');
     html = html.replace(/^## (.+)$/gm, '<h2>$1</h2>');
     html = html.replace(/^# (.+)$/gm, '<h1>$1</h1>');
@@ -3763,7 +4164,10 @@ function renderMarkdown(md) {
     html = html.replace(/<\/ul>\s*<ul>/g, '');
 
     // 有序列表
-    html = html.replace(/^\d+\. (.+)$/gm, '<li>$1</li>');
+    html = html.replace(/^\d+\. (.+)$/gm, '<li class="md-oli">$1</li>');
+    html = html.replace(/(?:<li class="md-oli">.*<\/li>\n?)+/g, function(m) {
+        return '<ol>' + m.replace(/ class="md-oli"/g, '').replace(/\n/g, '') + '</ol>';
+    });
 
     // 分割线
     html = html.replace(/^---+$/gm, '<hr>');
@@ -3777,20 +4181,82 @@ function renderMarkdown(md) {
     // 通用@提及替换
     html = replaceAtMentions(html);
 
-    // 换行
+    // 换行（占位符是单行字符，不会被影响）
     html = html.replace(/\n/g, '<br>');
 
     // 清理多余的列表嵌套
     html = html.replace(/<br>(<li>)/g, '$1');
     html = html.replace(/(<\/li>)<br>/g, '$1');
 
-    // 还原代码内容
+    // 还原公式与代码
+    html = html.replace(/\uE001M(\d+)\uE001/g, function(m, i) {
+        return typeof mathStore[+i] !== 'undefined' ? mathStore[+i] : m;
+    });
     html = html.replace(/\uE000C(\d+)\uE000/g, function(m, i) {
         return typeof codeStore[+i] !== 'undefined' ? codeStore[+i] : m;
     });
 
     return html;
 }
+
+// 复制代码块
+function copyMdCode(btn) {
+    var wrap = btn.closest ? btn.closest('.chat-md-code') : null;
+    var codeEl = wrap ? wrap.querySelector('pre code') : null;
+    var text = codeEl ? codeEl.textContent : '';
+    function feedback() {
+        btn.textContent = '已复制';
+        setTimeout(function() { btn.textContent = '复制'; }, 1200);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(feedback, function() { fallbackCopy(text, feedback); });
+    } else {
+        fallbackCopy(text, feedback);
+    }
+}
+function fallbackCopy(text, done) {
+    try {
+        var ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed'; ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (done) done();
+    } catch (e) { alert('复制失败，请手动选中复制'); }
+}
+
+// 代码高亮（MutationObserver 自动处理新插入的消息）
+function enhanceChatMarkdown(root) {
+    var scope = root || document;
+    var nodes = scope.querySelectorAll('.chat-md-content pre code');
+    for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        if (el.getAttribute('data-hl') === '1') continue;
+        el.setAttribute('data-hl', '1');
+        if (window.hljs && !/\b(no-highlight|plaintext)\b/.test(el.className)) {
+            try { hljs.highlightElement(el); } catch (e) {}
+        }
+    }
+}
+(function() {
+    var box = document.getElementById('chatMessages');
+    if (!box) return;
+    enhanceChatMarkdown(box);
+    if (window.MutationObserver) {
+        var pending = false;
+        var mo = new MutationObserver(function() {
+            if (pending) return;
+            pending = true;
+            requestAnimationFrame(function() {
+                pending = false;
+                enhanceChatMarkdown(box);
+            });
+        });
+        mo.observe(box, { childList: true, subtree: true });
+    }
+})();
 
 // MD伪协议按钮(mqqapi://等)点击提示: 浏览器无法打开QQ内部协议
 function showMdBtnTip() {
@@ -6074,4 +6540,6 @@ document.addEventListener('keydown', function(e) {
 });
 </script>
 
+<script src="assets/highlight/highlight.min.js"></script>
+<script src="assets/highlight/php.min.js"></script>
 <?php require_once('footer.php'); ?>

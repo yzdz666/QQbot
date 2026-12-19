@@ -1,12 +1,19 @@
 <?php
 // 系统版本信息
 return [
-    'version' => '1.8.5',
+    'version' => '1.8.6',
     'name' => '月下独酌管机',
-    'release_date' => '2026-12-14',
+    'release_date' => '2026-12-19',
     'author' => '月下独酌',
     'description' => '机器人管理后台系统',
     'changelog' => [
+        '1.8.6' => [
+            '聊天记录 Markdown 渲染升级：代码块带语言标签、深色语法高亮和「复制」按钮，支持标题、引用、列表、分割线、行内代码等',
+            '支持 QQ 彩色文字/旋转字：$...$ 内的 \textcolor、\rotatebox、\quad、\frac、\sqrt、上下标等不再显示源码，按颜色和角度渲染，$$...$$ 为块级公式',
+            '多级引用消息：解析 QQ msg_elements 的「=== 消息 1 ===」结构化文本，聊天记录显示嵌套引用卡片（层级缩进、第 N 层标记、表情标签、附件动图缩略图）',
+            '修复部分多级引用事件 msg_elements 不带 msg_idx 导致引用只剩占位文字的问题；普通单层引用保持兼容',
+            '普通文本消息若包含 LaTeX 彩色文字或代码块，自动按 Markdown 渲染',
+        ],
         '1.8.5' => [
             '新增群公告接口：GET /v2/groups/{group_openid}/announces?cursor=&limit=10，返回 announces + next_cursor，字段与官方 qun.json 一致',
             '聊天记录页新增「群公告」按钮：群聊会话下可查看公告内容、置顶标记、发布人、发布时间、已读数和图片，支持游标加载更多',
