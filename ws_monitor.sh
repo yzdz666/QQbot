@@ -306,7 +306,28 @@ stop_daemon() {
     write_status false 0 "stopped_by_monitor"
 }
 
+# 日志过大时原地截断，只保留最后 1MB（避免 ws_daemon.log 无限增长拖垮后台）
+rotate_log_if_large() {
+    local file="$1"
+    local max_bytes=${2:-20971520}
+    local keep_bytes=${3:-1048576}
+    [ -f "$file" ] || return 0
+    local size
+    size=$(stat -c%s "$file" 2>/dev/null || wc -c < "$file" 2>/dev/null || echo 0)
+    [ -z "$size" ] && return 0
+    [ "$size" -le "$max_bytes" ] && return 0
+    local tmp="${file}.rotate.$$"
+    if tail -c "$keep_bytes" "$file" > "$tmp" 2>/dev/null; then
+        cat "$tmp" > "$file" 2>/dev/null || true
+    fi
+    rm -f "$tmp" 2>/dev/null
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] 日志超过 $((max_bytes / 1024 / 1024))MB（当前 ${size} 字节），已截断并保留最后 $((keep_bytes / 1024))KB: $(basename "$file")" >> "$MONITOR_LOG"
+}
+
 # ==================== 主逻辑 ====================
+
+# 0. 日志轮转（放在最前面，任何模式都生效）
+rotate_log_if_large "$LOG_FILE"
 
 # 1. 检查停止请求（最高优先级）
 if [ -f "$STOP_FLAG" ]; then

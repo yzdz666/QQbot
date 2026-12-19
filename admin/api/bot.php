@@ -18,6 +18,8 @@ if (!Auth::check()) {
 }
 // 本接口全部是写操作，禁止 GET（否则 $_REQUEST 取参会绕过 CSRF）
 Auth::requirePost();
+// 认证与 CSRF 校验完成，释放 Session 锁，避免阻塞其它后台请求
+Auth::releaseSessionLock();
 
 $type = $_REQUEST["type"] ?? "";
 

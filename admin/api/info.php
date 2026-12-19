@@ -16,6 +16,8 @@ if (!Auth::check()) {
     echo json_encode(['code' => 401, 'msg' => '未登录'], JSON_UNESCAPED_UNICODE);
     exit;
 }
+// 认证完成，释放 Session 锁，避免统计大日志时阻塞其它后台请求
+Auth::releaseSessionLock();
 
 $type = $_REQUEST["type"] ?? "";
 
@@ -108,47 +110,43 @@ function data_statistics($appid) {
         }
 
         // 从日志文件统计事件类型（兼容原版统计口径）
+        // 流式逐行读取，避免当天日志很大时 file_get_contents 撑爆内存
         $logFile = dirname(__DIR__, 2) . "/Log/{$appid}/" . $today . ".log";
-        if (is_file($logFile)) {
-            $content = file_get_contents($logFile);
-            $lines = explode("\n", $content);
-            foreach ($lines as $line) {
-                if (preg_match('/^\[([^\]]+)\]\s*(.*)$/', $line, $matches)) {
-                    $json = $matches[2];
-                    if ($json == "重复数据") continue;
-                    $data = json_decode($json, true);
-                    if (!is_array($data)) continue;
-                    $eventType = $data["t"] ?? "";
-                    switch ($eventType) {
-                        case "GROUP_AT_MESSAGE_CREATE":
-                        case "GROUP_MESSAGE_CREATE":
-                            $counts["群聊"]++;
-                            break;
-                        case "C2C_MESSAGE_CREATE":
-                            $counts["私聊"]++;
-                            break;
-                        case "GROUP_ADD_ROBOT":
-                            $counts["加群"]++;
-                            break;
-                        case "GROUP_DEL_ROBOT":
-                            $counts["退群"]++;
-                            break;
-                        case "GROUP_MEMBER_ADD":
-                            $counts["群成员增加"]++;
-                            break;
-                        case "GROUP_MEMBER_REMOVE":
-                            $counts["群成员删除"]++;
-                            break;
-                        case "FRIEND_ADD":
-                            $counts["添加"]++;
-                            break;
-                        case "FRIEND_DEL":
-                            $counts["被删"]++;
-                            break;
-                    }
-                }
+        遍历文件行($logFile, function ($line) use (&$counts) {
+            if (!preg_match('/^\[([^\]]+)\]\s*(.*)$/', $line, $matches)) return;
+            $json = $matches[2];
+            if ($json == "重复数据") return;
+            $data = json_decode($json, true);
+            if (!is_array($data)) return;
+            $eventType = $data["t"] ?? "";
+            switch ($eventType) {
+                case "GROUP_AT_MESSAGE_CREATE":
+                case "GROUP_MESSAGE_CREATE":
+                    $counts["群聊"]++;
+                    break;
+                case "C2C_MESSAGE_CREATE":
+                    $counts["私聊"]++;
+                    break;
+                case "GROUP_ADD_ROBOT":
+                    $counts["加群"]++;
+                    break;
+                case "GROUP_DEL_ROBOT":
+                    $counts["退群"]++;
+                    break;
+                case "GROUP_MEMBER_ADD":
+                    $counts["群成员增加"]++;
+                    break;
+                case "GROUP_MEMBER_REMOVE":
+                    $counts["群成员删除"]++;
+                    break;
+                case "FRIEND_ADD":
+                    $counts["添加"]++;
+                    break;
+                case "FRIEND_DEL":
+                    $counts["被删"]++;
+                    break;
             }
-        }
+        });
     } catch (Exception $e) {
         // 静默忽略
     }

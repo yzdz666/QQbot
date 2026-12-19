@@ -63,6 +63,10 @@ if (in_array($_SERVER['REQUEST_METHOD'] ?? 'GET', ['POST', 'PUT', 'PATCH', 'DELE
     Auth::verifyCsrf();
 }
 
+// 认证与 CSRF 校验完成后立即释放 Session 文件锁：
+// 后续操作不再写 Session，继续持锁会让 ws_status 等耗时请求阻塞更新页/其它后台请求
+Auth::releaseSessionLock();
+
 switch ($action) {
     // ==================== 机器人管理 ====================
     case 'bot_add':
@@ -1800,13 +1804,10 @@ switch ($action) {
         $aliveWorkers = max(ws存活子进程数(), count($scannedClients));
         $orphanWorkers = !$masterRunning ? $aliveWorkers : 0;
 
-        $recentLogs = '';
-        if (file_exists($logFile)) {
-            $lines = @file($logFile, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
-            if ($lines) {
-                $recentLogs = implode("\n", array_slice($lines, -50));
-            }
-        }
+        // 只读取日志末尾 50 行：file() 会把整个 ws_daemon.log 读进内存，
+        // 日志涨到几十 MB 时 128M 内存直接 Allowed memory size exhausted
+        $recentLines = 读文件尾部行($logFile, 50);
+        $recentLogs = $recentLines ? implode("\n", $recentLines) : '';
 
         json_response([
             'success' => true,

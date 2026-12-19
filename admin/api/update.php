@@ -31,6 +31,10 @@ if (in_array($action, ['save', 'download', 'apply', 'clear_temp'], true)) {
     Auth::requirePost();
 }
 
+// 认证与 CSRF 校验完成，释放 Session 锁：
+// 更新检查/下载可能耗时数秒，持锁会阻塞系统设置页等其它请求
+Auth::releaseSessionLock();
+
 switch ($action) {
     case 'status':
         $状态 = 更新状态();

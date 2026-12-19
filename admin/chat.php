@@ -452,6 +452,7 @@ if (!empty($bots)) {
 }
 .chat-msg-body {
     max-width: 70%;
+    min-width: 0;
 }
 .chat-msg-sender {
     font-size: 12px;
@@ -886,6 +887,8 @@ if (!empty($bots)) {
 /* Markdown内容 */
 .chat-md-content {
     line-height: 1.6;
+    white-space: normal;
+    min-width: 0;
 }
 .chat-md-content h1, .chat-md-content h2, .chat-md-content h3 {
     margin: 8px 0 4px;
@@ -897,6 +900,9 @@ if (!empty($bots)) {
 .chat-md-content ul, .chat-md-content ol {
     padding-left: 20px;
     margin: 4px 0;
+}
+.chat-md-content li > ul, .chat-md-content li > ol {
+    margin: 2px 0;
 }
 .chat-md-content code {
     background: rgba(0,0,0,0.06);
@@ -1024,12 +1030,53 @@ if (!empty($bots)) {
 /* MD图片 ![alt](url)，支持QQ尺寸参数(#30px #30px)，点击看大图 */
 .chat-md-content img.chat-md-img {
     max-width: 240px;
-    max-height: 240px;
+    max-height: 320px;
     border-radius: 4px;
     display: block;
     margin: 4px 0;
     cursor: zoom-in;
+    object-fit: contain;
 }
+/* Markdown 表格（GFM）：横向滚动容器 + 表头底色 + 斑马纹 */
+.chat-md-table-wrap {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    margin: 8px 0;
+    border: 1px solid rgba(0,0,0,0.12);
+    border-radius: 6px;
+    background: rgba(0,0,0,0.015);
+}
+.chat-msg.sent .chat-md-table-wrap { border-color: rgba(255,255,255,0.28); background: transparent; }
+.chat-md-table {
+    border-collapse: collapse;
+    width: 100%;
+    font-size: 12.5px;
+    line-height: 1.5;
+    background: transparent;
+}
+.chat-md-table th, .chat-md-table td {
+    padding: 6px 10px;
+    border-bottom: 1px solid rgba(0,0,0,0.08);
+    border-right: 1px solid rgba(0,0,0,0.08);
+    text-align: left;
+    vertical-align: middle;
+    white-space: normal;
+    word-break: break-word;
+}
+.chat-md-table th:last-child, .chat-md-table td:last-child { border-right: none; }
+.chat-md-table tbody tr:last-child td { border-bottom: none; }
+.chat-md-table thead th {
+    background: rgba(0,0,0,0.05);
+    font-weight: 600;
+    white-space: nowrap;
+}
+.chat-msg.sent .chat-md-table thead th { background: rgba(255,255,255,0.16); }
+.chat-msg.sent .chat-md-table th,
+.chat-msg.sent .chat-md-table td { border-color: rgba(255,255,255,0.18); }
+.chat-md-table tbody tr:nth-child(even) td { background: rgba(0,0,0,0.025); }
+.chat-msg.sent .chat-md-table tbody tr:nth-child(even) td { background: rgba(255,255,255,0.07); }
+.chat-md-table .chat-md-img { max-width: 120px; max-height: 120px; }
 /* QQ客户端内联按钮(mqqapi:// 等伪协议链接，浏览器中仅展示) */
 .chat-md-btn {
     display: inline-block;
@@ -3314,7 +3361,15 @@ function buildMsgHtml(m, botId) {
     if ((contentType === 'text' || contentType === '文字') && typeof m.content === 'string'
         && (/!\[[^\]\n]*\]\s*\(|\]\(mqqapi:/i.test(m.content)
             || /\$[^$\n]*(?:\\textcolor|\\rotatebox|\\color|\\quad|\\frac|\\sqrt)/.test(m.content)
-            || /```[\s\S]*?```/.test(m.content))) {
+            || /```[\s\S]*?```/.test(m.content)
+            || /(?:^|\n)#{1,4} \S/.test(m.content)
+            || /(?:^|\n)[^\n]*\|[^\n]*\n\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?\s*(?:\n|$)/.test(m.content)
+            || /\*\*[^*\n]+\*\*/.test(m.content)
+            || /(^|[^\w])__[^_\n]+__/.test(m.content)
+            || /~~[^~\n]+~~/.test(m.content)
+            || /(?:^|\n)(?:[-*+]|\d+\.)\s+\S/.test(m.content)
+            || /(?:^|\n)>\s+\S/.test(m.content)
+            || /<https?:\/\//.test(m.content))) {
         contentType = 'md';
     }
     // 统一类型映射为中文标签
@@ -4054,6 +4109,153 @@ function renderQQLatex(expr) {
     return qqLatexNodes(String(expr == null ? '' : expr), { i: 0 }, false);
 }
 
+// ==================== Markdown 表格与行内渲染辅助 ====================
+function mdImageHtml(match, alt, url) {
+    url = String(url || '').replace(/\s+/g, '');
+    // 素材引用 qqbot-media:// 仅 QQ 客户端可解析，后台显示为占位条
+    if (/^qqbot-media:\/\//i.test(url)) {
+        var altText = String(alt || '').replace(/#\d+(?:\.\d+)?px/gi, '').trim();
+        return '<span class="chat-md-media" title="' + escapeAttr(url) + '">'
+             + '<b>素材图片</b>' + (altText ? ' · ' + escapeHtml(altText) : '') + ' · 在 QQ 内可见</span>';
+    }
+    if (!url || !/^(https?:\/\/|\/|api\/)/i.test(url)) return match;
+    var style = '';
+    var wh = [], re = /#(\d+(?:\.\d+)?)px/gi, m2;
+    while ((m2 = re.exec(alt)) !== null) wh.push(parseFloat(m2[1]));
+    if (wh.length >= 1) {
+        var w = Math.min(Math.max(Math.round(wh[0]), 16), 240);
+        // QQ 的尺寸参数常是整图宽高（如 #680px #1256px）：按宽度等比缩放，不再裁成方形
+        style = ' style="width:' + w + 'px;height:auto"';
+    }
+    return '<img class="chat-md-img" src="' + url + '" alt="图片" loading="lazy"' + style
+         + ' title="点击查看大图"'
+         + ' onclick="openMediaViewer(\'image\', this.src)"'
+         + ' onerror="mediaImgError(this, \'图片加载失败或已过期\')">';
+}
+
+function mdLinkHtml(match, text, url) {
+    if (/^(https?:)?\/\//i.test(url) || /^mailto:/i.test(url)) {
+        return '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + text + '</a>';
+    }
+    return '<span class="chat-md-btn" role="button" tabindex="0"'
+         + ' title="QQ客户端内联按钮, 需在QQ中点击生效"'
+         + ' onclick="showMdBtnTip()">' + text + '</span>';
+}
+
+// 表格行拆分：首尾 | 可省略，支持转义 \|
+function splitMdTableRow(line) {
+    var s = String(line == null ? '' : line).replace(/^\s+|\s+$/g, '');
+    s = s.replace(/\\\|/g, '\uE003');
+    if (s.charAt(0) === '|') s = s.slice(1);
+    if (s.charAt(s.length - 1) === '|') s = s.slice(0, -1);
+    return s.split('|').map(function (c) {
+        return c.replace(/^\s+|\s+$/g, '').replace(/\uE003/g, '|');
+    });
+}
+
+// GFM 分隔行：每格只允许 :?-+:?，必须带管道符（排除 --- 分割线）
+function isMdTableSeparator(line) {
+    var s = String(line == null ? '' : line).replace(/^\s+|\s+$/g, '');
+    if (s === '' || s.indexOf('-') === -1 || s.indexOf('|') === -1) return false;
+    return /^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$/.test(s);
+}
+
+function mdTableAlign(def) {
+    def = String(def || '').replace(/\s+/g, '');
+    var left = def.charAt(0) === ':';
+    var right = def.charAt(def.length - 1) === ':';
+    if (left && right) return 'center';
+    if (right) return 'right';
+    return 'left';
+}
+
+// 文字样式（官方：**加粗** __加粗__ _斜体_ *斜体* ***加粗斜体*** ~~删除线~~）
+// 下划线的边界排除 URL 中常见的 / : 与字母数字，避免把 snake_case 或链接里的 _ 误当斜体
+function applyMdEmphasis(s) {
+    s = s.replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>');
+    s = s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+    s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+    s = s.replace(/(^|[^A-Za-z0-9_\/:])___([^_\n]+?)___(?=[^A-Za-z0-9_\/]|$)/g, '$1<strong><em>$2</em></strong>');
+    s = s.replace(/(^|[^A-Za-z0-9_\/:])__([^_\n]+?)__(?=[^A-Za-z0-9_\/]|$)/g, '$1<strong>$2</strong>');
+    s = s.replace(/(^|[^A-Za-z0-9_\/:])_([^_\n]+?)_(?=[^A-Za-z0-9_\/]|$)/g, '$1<em>$2</em>');
+    s = s.replace(/~~(.+?)~~/g, '<del>$1</del>');
+    return s;
+}
+
+// 自动链接：<https://doc.qq.com>（escapeHtml 后为 &lt;https://...&gt;）
+function applyMdAutolink(s) {
+    return s.replace(/&lt;((?:https?:\/\/|mailto:)[^\s<]*?)&gt;/gi, function(match, url) {
+        return '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + url + '</a>';
+    });
+}
+
+// 单元格/列表项内的行内语法（代码/公式占位符在最后统一还原）
+function renderMdInline(text) {
+    var s = String(text == null ? '' : text);
+    s = applyMdEmphasis(s);
+    s = s.replace(/!\[([^\]\n]*)\]\s*\(\s*([^)]*?)\s*\)/g, mdImageHtml);
+    s = s.replace(/\[@([^\[\]\n]{1,64})\]/g, '<span class="chat-at-user">@$1</span>');
+    s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, mdLinkHtml);
+    s = applyMdAutolink(s);
+    s = s.replace(/&lt;qqbot-at-user id="([^"]*)" \/&gt;/g, function(match, userId) {
+        return '<span class="chat-at-user">@' + escapeHtml(getMentionDisplay(userId)) + '</span>';
+    });
+    s = replaceAtMentions(s);
+    return s;
+}
+
+// 嵌套列表：items = [{indent, ordered, text}]
+function buildMdListHtml(items) {
+    var idx = 0;
+    function level(indent, ordered) {
+        var tag = ordered ? 'ol' : 'ul';
+        var out = '<' + tag + '>';
+        while (idx < items.length) {
+            var it = items[idx];
+            if (it.indent < indent) break;
+            if (it.indent > indent) break;
+            if (it.ordered !== ordered) break;
+            idx++;
+            out += '<li>' + (renderMdInline(it.text) || '&nbsp;');
+            if (idx < items.length && items[idx].indent > indent) {
+                out += level(items[idx].indent, items[idx].ordered);
+            }
+            out += '</li>';
+        }
+        out += '</' + tag + '>';
+        return out;
+    }
+    var html = '';
+    while (idx < items.length) {
+        html += level(items[idx].indent, items[idx].ordered);
+    }
+    return html;
+}
+
+function buildMdTable(header, aligns, rows) {
+    var colCount = header.length;
+    var out = '<div class="chat-md-table-wrap"><table class="chat-md-table">';
+    out += '<thead><tr>';
+    for (var i = 0; i < colCount; i++) {
+        out += '<th style="text-align:' + aligns[i] + '">' + (renderMdInline(header[i] || '') || '&nbsp;') + '</th>';
+    }
+    out += '</tr></thead>';
+    if (rows && rows.length) {
+        out += '<tbody>';
+        for (var r = 0; r < rows.length; r++) {
+            out += '<tr>';
+            for (var c = 0; c < colCount; c++) {
+                var cell = rows[r][c] !== undefined ? rows[r][c] : '';
+                out += '<td style="text-align:' + aligns[c] + '">' + (renderMdInline(cell) || '&nbsp;') + '</td>';
+            }
+            out += '</tr>';
+        }
+        out += '</tbody>';
+    }
+    out += '</table></div>';
+    return out;
+}
+
 // ==================== Markdown 渲染 ====================
 function renderMarkdown(md) {
     if (!md) return '';
@@ -4094,83 +4296,109 @@ function renderMarkdown(md) {
         return pre + '\uE001M' + (mathStore.length - 1) + '\uE001';
     });
 
+    // 0.3 Markdown 表格（GFM）：先整块抽成占位符，避免单元格里的 | - * 被列表/分割线/换行规则破坏
+    var tableStore = [];
+    var rawLines = html.split('\n');
+    var tableLines = [];
+    for (var tl = 0; tl < rawLines.length; tl++) {
+        if (rawLines[tl].indexOf('|') !== -1 && tl + 1 < rawLines.length && isMdTableSeparator(rawLines[tl + 1])) {
+            var tHeader = splitMdTableRow(rawLines[tl]);
+            var tSep = splitMdTableRow(rawLines[tl + 1]);
+            if (tHeader.length >= 1 && tSep.length === tHeader.length) {
+                var tAligns = [];
+                for (var ta = 0; ta < tSep.length; ta++) tAligns.push(mdTableAlign(tSep[ta]));
+                var tRows = [];
+                var tr = tl + 2;
+                while (tr < rawLines.length && rawLines[tr].indexOf('|') !== -1 && !isMdTableSeparator(rawLines[tr])) {
+                    tRows.push(splitMdTableRow(rawLines[tr]));
+                    tr++;
+                }
+                tableStore.push(buildMdTable(tHeader, tAligns, tRows));
+                tableLines.push('\uE002T' + (tableStore.length - 1) + '\uE002');
+                tl = tr - 1;
+                continue;
+            }
+        }
+        tableLines.push(rawLines[tl]);
+    }
+    html = tableLines.join('\n');
+
+    // 0.4 列表（支持嵌套；官方示例每级 4 个空格）：整块解析为嵌套 ul/ol，占位避免后续换行规则破坏
+    var listStore = [];
+    var listSrc = html.split('\n');
+    var listLines = [];
+    for (var ll = 0; ll < listSrc.length; ll++) {
+        if (/^([-*+]|\d+\.)\s+/.test(listSrc[ll])) {
+            var items = [];
+            var lj = ll;
+            while (lj < listSrc.length) {
+                var curLine = listSrc[lj];
+                var im = curLine.match(/^(\s*)([-*+]|\d+\.)\s+(.*)$/);
+                if (im) {
+                    items.push({
+                        indent: im[1].replace(/\t/g, '    ').length,
+                        ordered: /^\d/.test(im[2]),
+                        text: im[3]
+                    });
+                    lj++;
+                    continue;
+                }
+                if (curLine === '') {
+                    // 空行后若紧跟列表项（允许松散列表），仍视为同一列表
+                    var peek = lj + 1;
+                    while (peek < listSrc.length && listSrc[peek] === '') peek++;
+                    if (peek < listSrc.length && /^\s*([-*+]|\d+\.)\s+/.test(listSrc[peek])) {
+                        lj = peek;
+                        continue;
+                    }
+                }
+                break;
+            }
+            if (items.length) {
+                listStore.push(buildMdListHtml(items));
+                listLines.push('\uE002L' + (listStore.length - 1) + '\uE002');
+                ll = lj - 1;
+                continue;
+            }
+        }
+        listLines.push(listSrc[ll]);
+    }
+    html = listLines.join('\n');
+
     // 标题
     html = html.replace(/^#### (.+)$/gm, '<h4>$1</h4>');
     html = html.replace(/^### (.+)$/gm, '<h3>$1</h3>');
     html = html.replace(/^## (.+)$/gm, '<h2>$1</h2>');
     html = html.replace(/^# (.+)$/gm, '<h1>$1</h1>');
 
-    // 引用块
-    html = html.replace(/^&gt; (.+)$/gm, '<blockquote>$1</blockquote>');
-    html = html.replace(/(<blockquote>[\s\S]*?<\/blockquote>)/g, function(m) {
-        return m.replace(/<\/blockquote>\n<blockquote>/g, '\n');
+    // 引用块（连续多行合并为同一个 blockquote）
+    html = html.replace(/^&gt; ?(.*)$/gm, '<blockquote>$1</blockquote>');
+    html = html.replace(/(?:<blockquote>[^\n]*<\/blockquote>\n?)+/g, function(m) {
+        var inner = m.replace(/<\/blockquote>\s*<blockquote>/g, '\n');
+        inner = inner.replace(/^<blockquote>/, '').replace(/<\/blockquote>\s*$/, '');
+        return '<blockquote>' + inner + '</blockquote>';
     });
 
-    // 粗体、斜体
-    html = html.replace(/\*\*\*(.+?)\*\*\*/g, '<strong><em>$1</em></strong>');
-    html = html.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
-    html = html.replace(/\*(.+?)\*/g, '<em>$1</em>');
-
-    // 删除线
-    html = html.replace(/~~(.+?)~~/g, '<del>$1</del>');
+    // 粗体、斜体、下划线强调、删除线
+    html = applyMdEmphasis(html);
 
     // 图片 ![alt](url) — 必须在链接规则之前, 否则被当普通链接渲染成文字
     // 容忍换行拆断: QQ md 卡片的 alt 与 URL 之间、URL 内部可能被换行拆开(采集端折行/拼接),
     // alt 与 url 间的空白由 \s* 容忍; url 捕获后去除所有空白(URL 不含合法空白字符)
     // QQ特有: alt 可为尺寸参数 "#30px #30px"(宽 高), 转为固定显示尺寸
-    html = html.replace(/!\[([^\]\n]*)\]\s*\(\s*([^)]*?)\s*\)/g, function(match, alt, url) {
-        url = url.replace(/\s+/g, '');
-        // 素材引用 qqbot-media:// 仅 QQ 客户端可解析，后台显示为占位条
-        if (/^qqbot-media:\/\//i.test(url)) {
-            var altText = String(alt || '').replace(/#\d+(?:\.\d+)?px/gi, '').trim();
-            return '<span class="chat-md-media" title="' + escapeAttr(url) + '">'
-                 + '<b>素材图片</b>' + (altText ? ' · ' + escapeHtml(altText) : '') + ' · 在 QQ 内可见</span>';
-        }
-        if (!url || !/^(https?:\/\/|\/|api\/)/i.test(url)) return match;
-        var style = '';
-        var wh = [], re = /#(\d+(?:\.\d+)?)px/gi, m2;
-        while ((m2 = re.exec(alt)) !== null) wh.push(parseFloat(m2[1]));
-        if (wh.length >= 1) {
-            var w = Math.min(Math.max(Math.round(wh[0]), 16), 240);
-            style = ' style="width:' + w + 'px'
-                 + (wh.length >= 2 ? ';height:' + Math.min(Math.max(Math.round(wh[1]), 16), 240) + 'px' : '')
-                 + ';object-fit:cover"';
-        }
-        return '<img class="chat-md-img" src="' + url + '" alt="图片" loading="lazy"' + style
-             + ' title="点击查看大图"'
-             + ' onclick="openMediaViewer(\'image\', this.src)"'
-             + ' onerror="mediaImgError(this, \'图片加载失败或已过期\')">';
-    });
+    html = html.replace(/!\[([^\]\n]*)\]\s*\(\s*([^)]*?)\s*\)/g, mdImageHtml);
 
     // @提及: [@昵称] 形态(QQ markdown 消息常用), 须在链接规则之前
     html = html.replace(/\[@([^\[\]\n]{1,64})\]/g, '<span class="chat-at-user">@$1</span>');
 
     // 链接 [text](url) — http(s)/mailto 正常跳转; mqqapi:// 等伪协议渲染为按钮样式(仅QQ客户端可点)
-    html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, function(match, text, url) {
-        if (/^(https?:)?\/\//i.test(url) || /^mailto:/i.test(url)) {
-            return '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + text + '</a>';
-        }
-        return '<span class="chat-md-btn" role="button" tabindex="0"'
-             + ' title="QQ客户端内联按钮, 需在QQ中点击生效"'
-             + ' onclick="showMdBtnTip()">' + text + '</span>';
-    });
+    html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, mdLinkHtml);
 
-    // 无序列表
-    html = html.replace(/^[-*] (.+)$/gm, '<li>$1</li>');
-    html = html.replace(/(<li>[\s\S]*?<\/li>)/g, function(m) {
-        var items = m.split(/<\/li>\s*(?=<li>)/).join('</li>');
-        return '<ul>' + items + '</ul>';
-    });
-    html = html.replace(/<\/ul>\s*<ul>/g, '');
+    // 自动链接 <https://...>
+    html = applyMdAutolink(html);
 
-    // 有序列表
-    html = html.replace(/^\d+\. (.+)$/gm, '<li class="md-oli">$1</li>');
-    html = html.replace(/(?:<li class="md-oli">.*<\/li>\n?)+/g, function(m) {
-        return '<ol>' + m.replace(/ class="md-oli"/g, '').replace(/\n/g, '') + '</ol>';
-    });
-
-    // 分割线
-    html = html.replace(/^---+$/gm, '<hr>');
+    // 分割线（官方用 ***，同时兼容 --- / ___）
+    html = html.replace(/^(?:-{3,}|\*{3,}|_{3,})$/gm, '<hr>');
 
     // @提及标签替换
     html = html.replace(/&lt;qqbot-at-user id="([^"]*)" \/&gt;/g, function(match, userId) {
@@ -4187,6 +4415,16 @@ function renderMarkdown(md) {
     // 清理多余的列表嵌套
     html = html.replace(/<br>(<li>)/g, '$1');
     html = html.replace(/(<\/li>)<br>/g, '$1');
+
+    // 还原列表
+    html = html.replace(/\uE002L(\d+)\uE002/g, function(m, i) {
+        return typeof listStore[+i] !== 'undefined' ? listStore[+i] : m;
+    });
+
+    // 还原表格（单元格内可能还带代码/公式占位符，由后续步骤统一还原）
+    html = html.replace(/\uE002T(\d+)\uE002/g, function(m, i) {
+        return typeof tableStore[+i] !== 'undefined' ? tableStore[+i] : m;
+    });
 
     // 还原公式与代码
     html = html.replace(/\uE001M(\d+)\uE001/g, function(m, i) {
@@ -6022,14 +6260,19 @@ function stopAutoRefresh() {
     }
 }
 
+var sessionRefreshInFlight = false;
+
 function autoRefreshSessions() {
+    if (sessionRefreshInFlight) return;
     var botId = getCurrentBotId();
     if (!botId) return;
     var typeFilter = document.getElementById('chatTypeFilter').value;
     var postData = { action: 'get_sessions', appid: botId };
     if (typeFilter) postData.source_type = typeFilter;
     
+    sessionRefreshInFlight = true;
     apiCall('api/chat_api.php', postData, function(res) {
+        sessionRefreshInFlight = false;
         if (res.success && res.data) {
             allSessions = res.data;
             // 重新过滤

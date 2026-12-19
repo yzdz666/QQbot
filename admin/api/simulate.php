@@ -32,6 +32,8 @@ if (!Auth::check()) {
     echo json_encode(['code' => 401, 'msg' => '未登录'], JSON_UNESCAPED_UNICODE);
     exit;
 }
+// 认证完成，释放 Session 锁，避免插件模拟执行期间阻塞其它后台请求
+Auth::releaseSessionLock();
 
 $input = json_decode(file_get_contents('php://input'), true);
 if (!$input) {

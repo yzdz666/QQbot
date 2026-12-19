@@ -1,0 +1,59 @@
+<?php
+/**
+ * 聊天记录 Markdown 渲染回归测试（表格 / 官方语法）
+ * 运行：php test_mdrender.php
+ */
+$pass = 0; $fail = 0; $failures = [];
+function ok($name, $cond, $extra = '') {
+    global $pass, $fail, $failures;
+    if ($cond) { $pass++; echo "  [PASS] {$name}\n"; }
+    else { $fail++; $failures[] = $name; echo "  [FAIL] {$name}" . ($extra !== '' ? " - {$extra}" : '') . "\n"; }
+}
+
+$src = file_get_contents(__DIR__ . '/admin/chat.php');
+
+echo "== 表格渲染实现 ==\n";
+ok('表格拆分函数存在', strpos($src, 'function splitMdTableRow') !== false);
+ok('GFM 分隔行识别存在', strpos($src, 'function isMdTableSeparator') !== false);
+ok('对齐解析存在', strpos($src, 'function mdTableAlign') !== false);
+ok('表格构建函数存在', strpos($src, 'function buildMdTable') !== false);
+ok('单元格行内渲染存在', strpos($src, 'function renderMdInline') !== false);
+ok('renderMarkdown 中提取表格占位', strpos($src, 'tableStore.push(buildMdTable(') !== false);
+ok('最后还原表格占位', strpos($src, "\\uE002T(\\d+)\\uE002") !== false);
+ok('表格样式容器存在', strpos($src, '.chat-md-table-wrap') !== false && strpos($src, '.chat-md-table {') !== false);
+ok('表格横向滚动', strpos($src, 'overflow-x: auto;') !== false);
+ok('表头底色与斑马纹样式', strpos($src, '.chat-md-table thead th') !== false && strpos($src, 'nth-child(even)') !== false);
+ok('气泡允许收缩不撑宽页面', strpos($src, "white-space: normal;\n    min-width: 0;") !== false);
+
+echo "== 官方 Markdown 语法 ==\n";
+ok('下划线强调 * / _ 统一处理', strpos($src, 'function applyMdEmphasis') !== false
+    && strpos($src, '__([^_\\n]+?)__') !== false
+    && strpos($src, '_([^_\\n]+?)_') !== false);
+ok('自动链接 <https://...>', strpos($src, 'function applyMdAutolink') !== false
+    && strpos($src, '&lt;((?:https?:\\/\\/|mailto:)') !== false);
+ok('*** 作为水平分割线', strpos($src, "/^(?:-{3,}|\\*{3,}|_{3,})$/gm") !== false);
+ok('嵌套列表构建函数存在', strpos($src, 'function buildMdListHtml') !== false);
+ok('列表块提取支持空行续接', strpos($src, 'listStore.push(buildMdListHtml(items))') !== false);
+ok('列表占位最后还原', strpos($src, "\\uE002L(\\d+)\\uE002") !== false);
+ok('多行引用合并为同一 blockquote', strpos($src, '(?:<blockquote>[^\\n]*<\\/blockquote>\\n?)+') !== false
+    && strpos($src, "replace(/<\\/blockquote>\\s*<blockquote>/g, '\\n')") !== false);
+ok('图片尺寸按比例不裁切', strpos($src, 'style="width:\' + w + \'px;height:auto"') !== false
+    && strpos($src, 'object-fit: contain;') !== false);
+ok('表格单元格复用强调/链接/图片/提及', strpos($src, 's = applyMdEmphasis(s);') !== false
+    && strpos($src, 'mdImageHtml);') !== false
+    && strpos($src, 'mdLinkHtml);') !== false
+    && strpos($src, 's = replaceAtMentions(s);') !== false);
+
+echo "== 存量“文字”自动识别 MD ==\n";
+ok('识别标题特征', strpos($src, '/(?:^|\\n)#{1,4} \\S/.test(m.content)') !== false);
+ok('识别 GFM 表格特征', strpos($src, '/(?:^|\\n)[^\\n]*\\|[^\\n]*\\n\\s*\\|?\\s*:?-{2,}:?') !== false);
+ok('识别强调/删除线/列表/引用/自动链接', strpos($src, '/\\*\\*[^*\\n]+\\*\\*/.test(m.content)') !== false
+    && strpos($src, '/~~[^~\\n]+~~/.test(m.content)') !== false
+    && strpos($src, '/(?:^|\\n)(?:[-*+]|\\d+\\.)\\s+\\S/.test(m.content)') !== false
+    && strpos($src, '/(?:^|\\n)>\\s+\\S/.test(m.content)') !== false
+    && strpos($src, '/<https?:\\/\\//.test(m.content)') !== false);
+
+echo "\n========================================\n";
+echo "通过 {$pass} 项，失败 {$fail} 项\n";
+if ($fail) { foreach ($failures as $f) echo "  - {$f}\n"; exit(1); }
+echo "========================================\n";

@@ -610,19 +610,31 @@ pre#wsLogBox {
 // ==================== 通用 AJAX 调用 ====================
 function apiCall(action, data, callback) {
     var xhr = new XMLHttpRequest();
+    var finished = false;
+    function finish(res) {
+        if (finished) return;
+        finished = true;
+        if (typeof callback === 'function') callback(res);
+    }
     xhr.open('POST', 'api.php?action=' + encodeURIComponent(action), true);
+    xhr.timeout = 20000;
     xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
     xhr.onreadystatechange = function() {
-        if (xhr.readyState === 4) {
-            var res;
-            try {
-                res = JSON.parse(xhr.responseText);
-            } catch (e) {
-                res = { success: false, message: '响应解析失败' };
-            }
-            callback(res);
+        if (xhr.readyState !== 4) return;
+        if (xhr.status === 0) {
+            finish({ success: false, message: '请求超时或网络异常，请稍后重试' });
+            return;
         }
+        var res;
+        try {
+            res = JSON.parse(xhr.responseText);
+        } catch (e) {
+            res = { success: false, message: '响应解析失败' };
+        }
+        finish(res);
     };
+    xhr.ontimeout = function() { finish({ success: false, message: '请求超时，请稍后重试' }); };
+    xhr.onerror = function() { finish({ success: false, message: '网络异常，请稍后重试' }); };
     var params = [];
     for (var key in data) {
         if (data.hasOwnProperty(key)) {
@@ -906,7 +918,7 @@ function wsStart() {
                     notice.className = 'alert alert-success';
                 }
             }
-            setTimeout(wsRefreshStatus, 2000);
+            wsScheduleRefresh(1500);
         } else {
             alert(res.message || '启动失败');
         }
@@ -923,17 +935,54 @@ function wsStop() {
         btn.disabled = false;
         btn.textContent = '停止守护进程';
         if (res.success) {
-            setTimeout(wsRefreshStatus, 1000);
+            wsScheduleRefresh(1000);
         } else {
             alert(res.message || '停止失败');
         }
     });
 }
 
+// ws 状态轮询：上一请求未返回前不重复发起，返回后再排下一次（取代 setInterval）
+var wsStatusInFlight = false;
+var wsStatusTimer = null;
+var wsNextRefreshDelay = null;
+var wsNeedAutoStartCheck = true;
+
+function wsScheduleRefresh(delay) {
+    if (typeof delay === 'number' && delay >= 0) wsNextRefreshDelay = delay;
+    if (wsStatusTimer) {
+        clearTimeout(wsStatusTimer);
+        wsStatusTimer = null;
+    }
+    if (wsStatusInFlight) return; // 请求进行中，结束后会按 wsNextRefreshDelay 继续调度
+    var d = (wsNextRefreshDelay === null) ? 10000 : wsNextRefreshDelay;
+    wsNextRefreshDelay = null;
+    wsStatusTimer = setTimeout(function() {
+        wsStatusTimer = null;
+        wsRefreshStatus();
+    }, d);
+}
+
 function wsRefreshStatus() {
+    if (wsStatusInFlight) return;
+    wsStatusInFlight = true;
+    if (wsStatusTimer) {
+        clearTimeout(wsStatusTimer);
+        wsStatusTimer = null;
+    }
     apiCall('ws_status', {}, function(res) {
-        if (!res.success) return;
-        var data = res.data;
+        wsStatusInFlight = false;
+        try {
+            if (res && res.success && res.data) {
+                renderWsStatus(res.data);
+            }
+        } finally {
+            wsScheduleRefresh();
+        }
+    });
+}
+
+function renderWsStatus(data) {
         var masterBadge = document.getElementById('wsMasterStatus');
         var startBtn = document.getElementById('wsStartBtn');
         var stopBtn = document.getElementById('wsStopBtn');
@@ -1024,7 +1073,14 @@ function wsRefreshStatus() {
             logBox.textContent = data.logs || '(无日志)';
             logBox.scrollTop = logBox.scrollHeight;
         }
-    });
+
+        // 首次加载时检查是否需要自动启动（合并原先重复的 ws_status 请求）
+        if (wsNeedAutoStartCheck) {
+            wsNeedAutoStartCheck = false;
+            if (data.auto_start && !data.master_running && !data.pending_action) {
+                apiCall('ws_start', {}, function() { wsScheduleRefresh(1500); });
+            }
+        }
 }
 
 function wsToggleAutoStart(enabled) {
@@ -1039,22 +1095,14 @@ function wsToggleAutoStart(enabled) {
 function wsClearLogs() {
     if (!confirm('确定要清空 WebSocket 运行日志吗？')) return;
     apiCall('ws_clear_logs', {}, function(res) {
-        if (res.success) wsRefreshStatus();
+        if (res.success) wsScheduleRefresh(300);
         else alert(res.message || '清空失败');
     });
 }
 
-// 页面加载后初始化
+// 页面加载后初始化（只发一次 ws_status，自动启动判断合并在 renderWsStatus 中）
 (function() {
-    wsRefreshStatus();
-    setInterval(wsRefreshStatus, 10000);
-    // 检查是否需要自动启动（仅当进程不在运行且开启了自动启动时）
-    apiCall('ws_status', {}, function(res) {
-        if (res.success && res.data && res.data.auto_start && !res.data.master_running && !res.data.pending_action) {
-            // 如果可以直接启动进程，立即启动；否则写标志文件
-            apiCall('ws_start', {}, function() { setTimeout(wsRefreshStatus, 2000); });
-        }
-    });
+    wsScheduleRefresh(0);
 })();
 </script>
 

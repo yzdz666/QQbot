@@ -16,6 +16,8 @@ Auth::requireWriteProtection();
 if (!Auth::check()) {
     json_response(['code' => 401, 'msg' => '未登录或会话已过期'], 401);
 }
+// 认证完成，释放 Session 锁，避免插件模拟执行期间阻塞其它后台请求
+Auth::releaseSessionLock();
 
 $action = $_POST['action'] ?? 'run';
 

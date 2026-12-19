@@ -38,6 +38,8 @@ if (!Auth::isInstalled()) {
 if (!Auth::check()) {
     json_response(['success' => false, 'message' => '未登录或会话已过期'], 401);
 }
+// 认证完成，释放 Session 锁，避免大文件上传/请求阻塞其它后台操作
+Auth::releaseSessionLock();
 
 $action = $_GET['action'] ?? $_POST['action'] ?? '';
 

@@ -16,6 +16,8 @@ if (!Auth::check()) {
     echo json_encode(['success' => false, 'message' => '未登录或会话已过期'], JSON_UNESCAPED_UNICODE);
     exit;
 }
+// 认证完成，释放 Session 锁，避免批量接口测试期间阻塞其它后台请求
+Auth::releaseSessionLock();
 
 $action = $_POST['action'] ?? 'debug';
 $appid = trim($_POST['appid'] ?? '');

@@ -19,10 +19,16 @@ if (!Auth::check()) {
     echo json_encode(["code" => 401, "msg" => "未登录或会话已过期"], JSON_UNESCAPED_UNICODE);
     exit;
 }
+// 认证完成，释放 Session 锁，避免读取大日志时阻塞其它后台请求
+Auth::releaseSessionLock();
 
 $type = $_REQUEST["type"] ?? "";
-$appid = $_REQUEST["appid"] ?? "";
-$name = $_REQUEST["name"] ?? date("Y-m-d") . ".log";
+// 路径参数清理：避免 ../ 穿越读取其它目录文件
+$appid = preg_replace('/[^A-Za-z0-9_-]/', '', (string)($_REQUEST["appid"] ?? ""));
+$name = basename(str_replace('\\', '/', (string)($_REQUEST["name"] ?? date("Y-m-d") . ".log")));
+if (!preg_match('/^[A-Za-z0-9_.-]+\.log$/', $name)) {
+    $name = date("Y-m-d") . ".log";
+}
 $path = dirname(__DIR__, 2) . "/Log/{$appid}/" . $name;
 
 // ==================== 辅助函数 ====================
@@ -83,29 +89,28 @@ function getLatestMessageId($appid, $chatType, $chatId) {
         return strcmp(basename($b), basename($a));
     });
     $latestLog = $files[0];
-    $content = file_get_contents($latestLog);
-    $lines = explode("\n", $content);
-    for ($i = count($lines) - 1; $i >= 0; $i--) {
-        $line = trim($lines[$i]);
-        if (empty($line) || $line == "重复数据") continue;
-        if (preg_match('/^\[([^\]]+)\]\s*(.*)$/', $line, $matches)) {
-            $data = json_decode($matches[2], true);
-            if (!$data) continue;
-            $eventType = $data['t'] ?? '';
-            if ($chatType == 'group' && ($eventType == 'GROUP_AT_MESSAGE_CREATE' || $eventType == 'GROUP_MESSAGE_CREATE')) {
-                if (($data['d']['group_openid'] ?? '') == $chatId) {
-                    $mid = $data['d']['id'] ?? '';
-                    if ($mid) return $mid;
-                }
-            } elseif ($chatType == 'private' && $eventType == 'C2C_MESSAGE_CREATE') {
-                if (($data['d']['author']['id'] ?? '') == $chatId) {
-                    $mid = $data['d']['id'] ?? '';
-                    if ($mid) return $mid;
-                }
+    // 流式逐行读取，记录最后一条匹配，避免把整份日志读入内存
+    $found = '';
+    遍历文件行($latestLog, function ($line) use (&$found, $chatType, $chatId) {
+        $line = trim($line);
+        if ($line === '' || $line == "重复数据") return;
+        if (!preg_match('/^\[([^\]]+)\]\s*(.*)$/', $line, $matches)) return;
+        $data = json_decode($matches[2], true);
+        if (!$data) return;
+        $eventType = $data['t'] ?? '';
+        if ($chatType == 'group' && ($eventType == 'GROUP_AT_MESSAGE_CREATE' || $eventType == 'GROUP_MESSAGE_CREATE')) {
+            if (($data['d']['group_openid'] ?? '') == $chatId) {
+                $mid = $data['d']['id'] ?? '';
+                if ($mid) $found = $mid;
+            }
+        } elseif ($chatType == 'private' && $eventType == 'C2C_MESSAGE_CREATE') {
+            if (($data['d']['author']['id'] ?? '') == $chatId) {
+                $mid = $data['d']['id'] ?? '';
+                if ($mid) $found = $mid;
             }
         }
-    }
-    return '';
+    });
+    return $found;
 }
 
 // ==================== 主逻辑 ====================
@@ -115,11 +120,10 @@ switch ($type) {
             echo json_encode(["code" => 200, "groups" => [], "privates" => []], JSON_UNESCAPED_UNICODE);
             exit;
         }
-        $content = file_get_contents($path);
-        $lines = explode("\n", $content);
         $groups = [];
         $privates = [];
-        foreach ($lines as $line) {
+        // 流式读取日志，内存占用恒定
+        foreach (读取文件行($path) as $line) {
             if (preg_match('/^\[([^\]]+)\]\s*(.*)$/', $line, $matches)) {
                 $time = $matches[1];
                 $json = $matches[2];
@@ -221,11 +225,10 @@ switch ($type) {
             echo json_encode(["code" => 404, "msg" => "日志文件不存在"], JSON_UNESCAPED_UNICODE);
             exit;
         }
-        $content = file_get_contents($path);
-        $lines = explode("\n", $content);
         $messages = [];
         
-        foreach ($lines as $line) {
+        // 流式读取日志，避免大日志占满内存
+        foreach (读取文件行($path) as $line) {
             if (preg_match('/^\[([^\]]+)\]\s*(.*)$/', $line, $matches)) {
                 $time = $matches[1];
                 $json = $matches[2];
@@ -501,9 +504,8 @@ switch ($type) {
         }
         $nicknames = [];
         if (is_file($path)) {
-            $content = file_get_contents($path);
-            $lines = explode("\n", $content);
-            foreach ($lines as $line) {
+            // 流式读取日志，内存占用恒定
+            foreach (读取文件行($path) as $line) {
                 if (preg_match('/^\[([^\]]+)\]\s*(.*)$/', $line, $matches)) {
                     $json = $matches[2];
                     if ($json == "重复数据") continue;
@@ -594,9 +596,9 @@ switch ($type) {
         $recentMsgId = null;
         $recentMsgTime = null;
         if ($latestLogFile && is_file($latestLogFile)) {
-            $logContent = file_get_contents($latestLogFile);
-            $lines = explode("\n", $logContent);
-            for ($i = count($lines)-1; $i >= 0; $i--) {
+            // 只需找最近的消息/事件，读取日志末尾若干行即可，避免大日志整体载入内存
+            $lines = 读文件尾部行($latestLogFile, 5000, 4194304, false);
+            for ($i = count($lines) - 1; $i >= 0; $i--) {
                 $line = trim($lines[$i]);
                 if (empty($line) || $line == "重复数据") continue;
                 if (!preg_match('/^\[([^\]]+)\]\s*(.*)$/', $line, $matches)) continue;

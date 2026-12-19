@@ -1181,6 +1181,86 @@ function truncateFileSafe($file) {
     return writeFileSafe($file, '');
 }
 
+/**
+ * 只读取文件末尾若干行（不会把整个文件读入内存）
+ * 用于 ws_daemon.log 这类可能涨到几十 MB 的日志，避免 file() 触发内存限制。
+ *
+ * @param string $file      文件路径
+ * @param int    $maxLines  最多返回多少行
+ * @param int    $maxBytes  最多从文件末尾读取的字节数
+ * @param bool   $skipEmpty 是否跳过空行
+ * @return array 行数组（保持原顺序）
+ */
+function 读文件尾部行($file, $maxLines = 50, $maxBytes = 524288, $skipEmpty = true) {
+    $maxLines = max(1, (int)$maxLines);
+    $maxBytes = max(4096, (int)$maxBytes);
+    if (!is_file($file)) return [];
+    $size = @filesize($file);
+    if ($size === false || $size <= 0) return [];
+    $fh = @fopen($file, 'rb');
+    if (!$fh) return [];
+    $start = max(0, $size - $maxBytes);
+    if ($start > 0) @fseek($fh, $start);
+    $data = @stream_get_contents($fh);
+    @fclose($fh);
+    if ($data === false || $data === '') return [];
+
+    $lines = preg_split('/\r?\n/', $data);
+    if (!is_array($lines)) return [];
+    // 从文件中间截断读取时，第一行可能不完整，丢弃
+    if ($start > 0) array_shift($lines);
+    if ($skipEmpty) {
+        $lines = array_values(array_filter($lines, function ($line) {
+            return $line !== '';
+        }));
+    }
+    while (!empty($lines) && end($lines) === '') array_pop($lines);
+    if (count($lines) > $maxLines) $lines = array_slice($lines, -$maxLines);
+    return $lines;
+}
+
+/**
+ * 流式逐行读取文件（读取大日志时内存恒定）
+ * @param string   $file
+ * @param callable $callback 回调返回 false 可提前结束
+ * @return int 已读取行数
+ */
+function 遍历文件行($file, $callback) {
+    if (!is_file($file)) return 0;
+    $fh = @fopen($file, 'rb');
+    if (!$fh) return 0;
+    $count = 0;
+    try {
+        while (($line = fgets($fh)) !== false) {
+            $line = rtrim($line, "\r\n");
+            if ($line === '') continue;
+            $count++;
+            if ($callback($line) === false) break;
+        }
+    } finally {
+        @fclose($fh);
+    }
+    return $count;
+}
+
+/**
+ * 流式逐行生成器：foreach (读取文件行($file) as $line) { ... }
+ * @param string $file
+ * @return Generator|null
+ */
+function 读取文件行($file) {
+    if (!is_file($file)) return;
+    $fh = @fopen($file, 'rb');
+    if (!$fh) return;
+    try {
+        while (($line = fgets($fh)) !== false) {
+            yield rtrim($line, "\r\n");
+        }
+    } finally {
+        @fclose($fh);
+    }
+}
+
 // ==================== API 接口域名集中管理 ====================
 // 官方 2026-08-10 起所有接口域名统一为 https://api.bot.qq.com（正式/沙箱相同），
 // access_token 接口同步迁移至 https://api.bot.qq.com/app/getAppAccessToken。

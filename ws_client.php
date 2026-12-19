@@ -761,6 +761,7 @@ class WsSupervisor {
     private $stopping = false;
     private $cleaned = false;
     private $lastReconcile = 0;
+    private $lastLogRotate = 0;
 
     public function __construct() {
         $this->log('守护进程启动 (PID:' . ws_get_pid() . ')');
@@ -815,6 +816,7 @@ class WsSupervisor {
 
         while (!$this->stopping) {
             $this->reap();
+            $this->rotateOwnLog();
 
             if (time() - $this->lastReconcile >= 10) {
                 $this->reconcile(false);
@@ -833,6 +835,24 @@ class WsSupervisor {
 
         $this->cleanup('守护进程已停止');
         return 0;
+    }
+
+    /**
+     * 日志超过 20MB 时原地截断，仅保留最后 1MB，避免 ws_daemon.log 无限膨胀
+     * （cron 模式下 ws_monitor.sh 也会做同样处理，这里兜底无 cron 的直接启动模式）
+     */
+    private function rotateOwnLog() {
+        if (time() - $this->lastLogRotate < 60) return;
+        $this->lastLogRotate = time();
+        $file = APP_ROOT . 'data/logs/ws_daemon.log';
+        $size = @filesize($file);
+        if ($size === false || $size <= 20 * 1024 * 1024) return;
+        $tail = '';
+        if (function_exists('读文件尾部行')) {
+            $lines = 读文件尾部行($file, 2000, 1024 * 1024, false);
+            $tail = $lines ? implode("\n", $lines) . "\n" : '';
+        }
+        @file_put_contents($file, $tail, LOCK_EX);
     }
 
     /**

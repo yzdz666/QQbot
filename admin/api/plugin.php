@@ -21,6 +21,8 @@ if (!Auth::check()) {
     echo json_encode(['code' => 401, 'msg' => '未登录']);
     exit;
 }
+// 认证完成，释放 Session 锁，避免阻塞其它后台请求
+Auth::releaseSessionLock();
 
 // 获取输入（支持 JSON 和 FormData 两种方式）
 $input = [];

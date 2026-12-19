@@ -19,6 +19,8 @@ if (!Auth::check()) {
     http_response_code(401);
     die(json_encode(['success' => false, 'error' => '未登录']));
 }
+// 认证完成，释放 Session 锁，避免 AI 调用期间阻塞其它后台请求
+Auth::releaseSessionLock();
 
 // ========== 路径配置 ==========
 $rootPath  = dirname(__DIR__, 2);

@@ -22,6 +22,8 @@ if (in_array($method, ['POST', 'PUT', 'PATCH', 'DELETE'], true)) {
     Auth::requireSameOrigin();
     Auth::verifyCsrf();
 }
+// 认证与 CSRF 校验完成，释放 Session 锁，避免远程请求阻塞其它后台操作
+Auth::releaseSessionLock();
 
 $action = $_GET['action'] ?? $_POST['action'] ?? '';
 $base = 市场地址();

@@ -264,6 +264,17 @@ class Auth {
         return $_SESSION['csrf_token'];
     }
 
+    /**
+     * 尽早释放 Session 文件锁
+     * 后台接口认证/CSRF 校验完成后不再写 Session，应立刻释放；
+     * 否则 ws_status 等耗时请求会独占锁，阻塞更新页及其它后台请求（表现为请求排队/499）。
+     */
+    public static function releaseSessionLock() {
+        if (session_status() === PHP_SESSION_ACTIVE) {
+            session_write_close();
+        }
+    }
+
     /** 校验 CSRF token（POST/PUT/DELETE 必需） */
     public static function verifyCsrf() {
         self::init();

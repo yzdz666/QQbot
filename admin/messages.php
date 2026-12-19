@@ -1103,19 +1103,31 @@ function detectFileUrlFromContent($url) {
 // ==================== 通用 AJAX 调用 ====================
 function apiCall(action, data, callback) {
     var xhr = new XMLHttpRequest();
+    var finished = false;
+    function finish(res) {
+        if (finished) return;
+        finished = true;
+        if (typeof callback === 'function') callback(res);
+    }
     xhr.open('POST', 'api.php?action=' + encodeURIComponent(action), true);
+    xhr.timeout = 20000;
     xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
     xhr.onreadystatechange = function() {
-        if (xhr.readyState === 4) {
-            var res;
-            try {
-                res = JSON.parse(xhr.responseText);
-            } catch (e) {
-                res = { success: false, message: '响应解析失败' };
-            }
-            callback(res);
+        if (xhr.readyState !== 4) return;
+        if (xhr.status === 0) {
+            finish({ success: false, message: '请求超时或网络异常，请稍后重试' });
+            return;
         }
+        var res;
+        try {
+            res = JSON.parse(xhr.responseText);
+        } catch (e) {
+            res = { success: false, message: '响应解析失败' };
+        }
+        finish(res);
     };
+    xhr.ontimeout = function() { finish({ success: false, message: '请求超时，请稍后重试' }); };
+    xhr.onerror = function() { finish({ success: false, message: '网络异常，请稍后重试' }); };
     var params = [];
     for (var key in data) {
         if (data.hasOwnProperty(key)) {
@@ -1273,7 +1285,10 @@ function stopMsgAutoRefresh() {
     }
 }
 
+var msgRefreshInFlight = false;
+
 function autoRefreshMsgList() {
+    if (msgRefreshInFlight) return;
     // 轻量级检查：通过API获取消息总数，避免下载整个页面HTML
     var urlParams = new URLSearchParams(window.location.search);
     var data = {};
@@ -1284,7 +1299,9 @@ function autoRefreshMsgList() {
     if (currentDirection) data.direction = currentDirection;
     if (currentDays) data.days = currentDays;
     
+    msgRefreshInFlight = true;
     apiCall('msg_count', data, function(res) {
+        msgRefreshInFlight = false;
         if (res.success) {
             var newCount = res.count || 0;
             if (newCount !== msgLastCount) {
