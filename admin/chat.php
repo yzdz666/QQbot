@@ -978,6 +978,18 @@ if (!empty($bots)) {
     vertical-align: middle;
     line-height: 1.45;
     padding: 0 1px;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+/* \\colorbox 彩色方块：背景色填充，内层 \\color 控制文字颜色 */
+.qq-latex-colorbox {
+    display: inline-block;
+    padding: 0 2px;
+    margin: 0;
+    line-height: 1.35;
+    border-radius: 2px;
+    vertical-align: middle;
 }
 .chat-md-latex-block {
     display: block;
@@ -3903,6 +3915,16 @@ function qqLatexEsc(s) {
         .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+// Markdown 整体先 escapeHtml 过，LaTeX 再解析前要先还原实体，否则引号/尖括号会被二次转义成 &amp;quot;
+function qqLatexUnescape(s) {
+    return String(s == null ? '' : s)
+        .replace(/&quot;/g, '"')
+        .replace(/&#0*39;/g, "'")
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&amp;/g, '&');
+}
+
 function qqLatexColor(c) {
     c = String(c == null ? '' : c).trim();
     if (/^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(c)) return c;
@@ -4025,11 +4047,21 @@ function qqLatexNodes(src, st, stopBrace) {
             continue;
         }
 
-        if (cmd === 'textcolor' || cmd === 'colorbox') {
+        if (cmd === 'textcolor') {
             var colRaw = qqLatexRawArg(src, st);
             var body = qqLatexArg(src, st);
             var col = qqLatexColor(colRaw);
             out += col ? '<span style="color:' + col + '">' + body + '</span>' : body;
+            continue;
+        }
+        if (cmd === 'colorbox') {
+            // 背景色方块：\colorbox{blue}{\color{black}{字}}
+            var boxRaw = qqLatexRawArg(src, st);
+            var boxBody = qqLatexArg(src, st);
+            var boxCol = qqLatexColor(boxRaw);
+            out += boxCol
+                ? '<span class="qq-latex-colorbox" style="background-color:' + boxCol + ';">' + boxBody + '</span>'
+                : boxBody;
             continue;
         }
         if (cmd === 'color') {
@@ -4106,7 +4138,7 @@ function qqLatexNodes(src, st, stopBrace) {
 }
 
 function renderQQLatex(expr) {
-    return qqLatexNodes(String(expr == null ? '' : expr), { i: 0 }, false);
+    return qqLatexNodes(qqLatexUnescape(String(expr == null ? '' : expr)), { i: 0 }, false);
 }
 
 // ==================== Markdown 表格与行内渲染辅助 ====================

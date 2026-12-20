@@ -120,6 +120,16 @@ $sysInfo = getSystemInfo();
 }
 
 pre#wsLogBox {
+    background: var(--surface-2, #fafaf9);
+    color: var(--ink, #0b0b0c);
+    border: 1px solid var(--line, #e3e3df);
+    padding: 12px;
+    border-radius: var(--radius-sm, 3px);
+    max-height: 300px;
+    overflow-y: auto;
+    font-size: 12px;
+    line-height: 1.65;
+    font-family: 'SF Mono', Consolas, 'Courier New', monospace;
     word-break: break-all;
     overflow-wrap: anywhere;
     white-space: pre-wrap;
@@ -594,7 +604,7 @@ pre#wsLogBox {
         <h4 style="font-size:14px; font-weight:600; margin:0;">运行日志（最近50行）</h4>
         <button class="btn btn-outline btn-sm" onclick="wsClearLogs()">清空日志</button>
       </div>
-      <pre id="wsLogBox" style="background:var(--bg-secondary, #0b0b0c); color:#e0e0e0; padding:12px; border-radius:var(--radius-sm); max-height:300px; overflow-y:auto; font-size:12px; font-family:'SF Mono',Consolas,monospace; white-space:pre-wrap; word-break:break-all;">等待加载...</pre>
+      <pre id="wsLogBox">等待加载...</pre>
     </div>
 
     <div class="alert alert-info" style="margin-top:16px; display:block; max-width:100%; overflow-x:hidden; word-break:break-word; overflow-wrap:break-word;">

@@ -53,6 +53,21 @@ ok('识别强调/删除线/列表/引用/自动链接', strpos($src, '/\\*\\*[^*
     && strpos($src, '/(?:^|\\n)>\\s+\\S/.test(m.content)') !== false
     && strpos($src, '/<https?:\\/\\//.test(m.content)') !== false);
 
+echo "== 彩色方块与日志框 ==\n";
+ok('\\colorbox 渲染背景色而非文字色', strpos($src, "cmd === 'colorbox'") !== false
+    && strpos($src, 'background-color:\' + boxCol') !== false
+    && strpos($src, 'qq-latex-colorbox') !== false);
+ok('colorbox 内层 \\color 仍正常', strpos($src, "if (cmd === 'color')") !== false);
+ok('LaTeX 解析前还原 HTML 实体', strpos($src, 'function qqLatexUnescape') !== false
+    && strpos($src, 'qqLatexNodes(qqLatexUnescape(') !== false);
+ok('彩色方块样式存在', strpos($src, '.qq-latex-colorbox {') !== false);
+$setSrc = file_get_contents(__DIR__ . '/admin/settings.php');
+ok('WS 日志框浅底黑字', strpos($setSrc, 'pre#wsLogBox {') !== false
+    && strpos($setSrc, 'color: var(--ink, #0b0b0c);') !== false
+    && strpos($setSrc, 'background: var(--surface-2, #fafaf9);') !== false);
+ok('日志框不再使用浅灰字 #e0e0e0', strpos($setSrc, 'color:#e0e0e0') === false
+    && strpos($setSrc, 'var(--bg-secondary, #0b0b0c)') === false);
+
 echo "\n========================================\n";
 echo "通过 {$pass} 项，失败 {$fail} 项\n";
 if ($fail) { foreach ($failures as $f) echo "  - {$f}\n"; exit(1); }
