@@ -8,6 +8,7 @@ $pageTitle = '聊天记录';
 require_once('header.php');
 ?>
 <link rel="stylesheet" href="assets/highlight/github-dark.min.css">
+<link rel="stylesheet" href="assets/katex/katex.min.css">
 <?php
 
 // 获取机器人列表
@@ -997,6 +998,26 @@ if (!empty($bots)) {
     margin: 6px 0;
     padding: 4px 0;
 }
+/* KaTeX 数学公式：块级容器横向可滚，避免长公式撑宽页面 */
+.chat-md-math-block {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
+    margin: 8px 0;
+    padding: 2px 0;
+    text-align: center;
+}
+.chat-md-math-block .katex-display {
+    margin: 0;
+    padding: 2px 0;
+    text-align: center;
+}
+.chat-md-math-block .katex { font-size: 1.08em; }
+.chat-md-math-inline { display: inline; }
+.chat-md-math-inline .katex { font-size: 1.05em; }
+.chat-md-content .katex { white-space: nowrap; }
 .chat-md-latex sup, .chat-md-latex sub { font-size: 0.72em; line-height: 0; }
 .qq-latex-frac {
     display: inline-flex;
@@ -1973,6 +1994,7 @@ if (!empty($bots)) {
   </div>
 </div>
 
+<script src="assets/katex/katex.min.js"></script>
 <script>
 // 机器人数据（包含头像、昵称等）
 var botsData = <?= json_encode($bots, JSON_UNESCAPED_UNICODE) ?>;
@@ -3373,6 +3395,7 @@ function buildMsgHtml(m, botId) {
     if ((contentType === 'text' || contentType === '文字') && typeof m.content === 'string'
         && (/!\[[^\]\n]*\]\s*\(|\]\(mqqapi:/i.test(m.content)
             || /\$[^$\n]*(?:\\textcolor|\\rotatebox|\\color|\\quad|\\frac|\\sqrt)/.test(m.content)
+            || /\$[^$\n]*[\\^_=][^$\n]*\$/.test(m.content)
             || /```[\s\S]*?```/.test(m.content)
             || /(?:^|\n)#{1,4} \S/.test(m.content)
             || /(?:^|\n)[^\n]*\|[^\n]*\n\s*\|?\s*:?-{2,}:?\s*(?:\|\s*:?-{2,}:?\s*)+\|?\s*(?:\n|$)/.test(m.content)
@@ -4288,6 +4311,43 @@ function buildMdTable(header, aligns, rows) {
     return out;
 }
 
+// ==================== 数学公式（KaTeX）与类 LaTeX 分流 ====================
+// 行内 $...$ 是否像数学公式：含反斜杠命令/运算符/上下标，或单个变量；纯文字/价格保持原样
+function looksLikeMathInline(expr) {
+    var s = String(expr == null ? '' : expr).trim();
+    if (s === '') return false;
+    if (/[\u4e00-\u9fff]/.test(s) && !/\\[a-zA-Z]+/.test(s)) return false;
+    if (/\\[a-zA-Z]+|[\^_=+\-*\/<>]/.test(s)) return true;
+    if (/^[A-Za-z0-9]{1,8}$/.test(s)) return true;
+    return false;
+}
+
+// 公式渲染：优先本地 KaTeX（标准数学公式）；QQ 装饰语法或 KaTeX 不支持时回退内置 QQ LaTeX
+function renderMdMath(expr, displayMode) {
+    var original = String(expr == null ? '' : expr);
+    var raw = qqLatexUnescape(original);
+    var wrapClass = displayMode ? 'chat-md-math-block' : 'chat-md-math-inline';
+    // \rotatebox KaTeX 不支持；\colorbox 语义与 QQ 期望不同，继续走内置渲染器
+    var qqOnly = /\\rotatebox\b|\\colorbox\b|\\fcolorbox\b/.test(raw);
+    if (!qqOnly && window.katex && typeof window.katex.renderToString === 'function') {
+        try {
+            var html = window.katex.renderToString(raw, {
+                displayMode: !!displayMode,
+                throwOnError: true,
+                strict: 'ignore',
+                trust: false,
+                output: 'htmlAndMathml'
+            });
+            return '<span class="' + wrapClass + '">' + html + '</span>';
+        } catch (e) {
+            // 解析失败/不支持的命令：回退内置 QQ LaTeX
+        }
+    }
+    // 回退时沿用 QQ 类 LaTeX 原有容器类，保持彩色方块/旋转字既有排版样式
+    var fallbackClass = displayMode ? 'chat-md-latex-block' : 'chat-md-latex';
+    return '<span class="' + fallbackClass + '">' + renderQQLatex(original) + '</span>';
+}
+
 // ==================== Markdown 渲染 ====================
 function renderMarkdown(md) {
     if (!md) return '';
@@ -4317,14 +4377,15 @@ function renderMarkdown(md) {
         return '\uE000C' + (codeStore.length - 1) + '\uE000';
     });
 
-    // 0.2 类 LaTeX 公式：$$...$$ 块级；$...$ 行内（仅含反斜杠命令或上下标时按公式渲染）
+    // 0.2 数学公式与 QQ 类 LaTeX：$$...$$ 块级；$...$ 行内
+    // 标准数学公式走本地 KaTeX（E=mc^2、\sum、\frac 等）；QQ 彩色方块/旋转字继续走内置渲染器
     html = html.replace(/\$\$([\s\S]+?)\$\$/g, function(match, expr) {
-        mathStore.push('<span class="chat-md-latex-block">' + renderQQLatex(expr) + '</span>');
+        mathStore.push(renderMdMath(expr, true));
         return '\uE001M' + (mathStore.length - 1) + '\uE001';
     });
     html = html.replace(/(^|[^\\])\$([^\n$]+?)\$/g, function(match, pre, expr) {
-        if (!/(\\[a-zA-Z]+|[\^_]\{)/.test(expr)) return match;
-        mathStore.push('<span class="chat-md-latex">' + renderQQLatex(expr) + '</span>');
+        if (!looksLikeMathInline(expr)) return match;
+        mathStore.push(renderMdMath(expr, false));
         return pre + '\uE001M' + (mathStore.length - 1) + '\uE001';
     });
 

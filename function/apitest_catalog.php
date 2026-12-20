@@ -1156,5 +1156,29 @@ function 官方接口清单() {
       1 => 'target',
     ),
   ),
+  96 => 
+  array (
+    'group' => '群 · 群成员与禁言',
+    'name' => '获取入群申请列表',
+    'method' => 'GET',
+    'path' => '/v2/groups/{group_openid}/join_request_list',
+    'need' => 
+    array (
+      0 => 'group_openid',
+    ),
+    'query' => 
+    array (
+      0 => 
+      array (
+        0 => 'cursor',
+        1 => '',
+      ),
+      1 => 
+      array (
+        0 => 'limit',
+        1 => '20',
+      ),
+    ),
+  ),
 );
 }

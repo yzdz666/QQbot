@@ -68,6 +68,33 @@ ok('WS 日志框浅底黑字', strpos($setSrc, 'pre#wsLogBox {') !== false
 ok('日志框不再使用浅灰字 #e0e0e0', strpos($setSrc, 'color:#e0e0e0') === false
     && strpos($setSrc, 'var(--bg-secondary, #0b0b0c)') === false);
 
+echo "== 数学公式（KaTeX）==\n";
+$katexJs = __DIR__ . '/admin/assets/katex/katex.min.js';
+$katexCss = __DIR__ . '/admin/assets/katex/katex.min.css';
+ok('本地 KaTeX 脚本存在且完整', is_file($katexJs) && filesize($katexJs) > 100000);
+ok('本地 KaTeX 样式存在且只引用 woff2', is_file($katexCss) && strpos(file_get_contents($katexCss), 'fonts/KaTeX_Main-Regular.woff2') !== false && strpos(file_get_contents($katexCss), '.woff)') === false);
+ok('KaTeX 字体目录 >= 20 个 woff2', count(glob(__DIR__ . '/admin/assets/katex/fonts/*.woff2') ?: []) >= 20);
+ok('页面引入本地 KaTeX 样式与脚本', strpos($src, 'assets/katex/katex.min.css') !== false && strpos($src, 'assets/katex/katex.min.js') !== false);
+ok('renderMdMath 优先 KaTeX 且支持回退', strpos($src, 'function renderMdMath') !== false
+    && strpos($src, 'window.katex.renderToString') !== false && strpos($src, 'displayMode: !!displayMode') !== false
+    && strpos($src, 'chat-md-latex-block') !== false && strpos($src, "'chat-md-latex'") !== false);
+ok('QQ 装饰命令不交给 KaTeX', preg_match('/qqOnly\\s*=\\s*\\/.*rotatebox.*colorbox.*fcolorbox/', $src) === 1);
+ok('行内公式识别函数存在', strpos($src, 'function looksLikeMathInline') !== false);
+ok('数学占位改走 renderMdMath', substr_count($src, 'renderMdMath(expr,') >= 2);
+ok('块级公式样式支持横向滚动', strpos($src, '.chat-md-math-block {') !== false && strpos($src, 'overflow-x: auto;') !== false);
+ok('存量文字消息识别数学公式', strpos($src, '/\\$[^$\\n]*[\\\\^_=][^$\\n]*\\$/.test(m.content)') !== false);
+
+echo "== 官方接口目录（对比 ElainaBot_v2）==\n";
+require_once __DIR__ . '/function/apitest_catalog.php';
+$catalog = 官方接口清单();
+$foundJoinList = false;
+foreach ($catalog as $e) {
+    if (($e['method'] ?? '') === 'GET' && ($e['path'] ?? '') === '/v2/groups/{group_openid}/join_request_list') {
+        $foundJoinList = ($e['name'] ?? '') === '获取入群申请列表';
+    }
+}
+ok('接口目录包含入群申请列表', count($catalog) >= 97 && $foundJoinList);
+
 echo "\n========================================\n";
 echo "通过 {$pass} 项，失败 {$fail} 项\n";
 if ($fail) { foreach ($failures as $f) echo "  - {$f}\n"; exit(1); }
